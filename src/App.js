@@ -1268,6 +1268,17 @@ const sanitizeRate = (v) => {
   return i < 0 ? s : s.slice(0, i + 1) + s.slice(i + 1).replace(/\./g, "");
 };
 
+// 打字用：全形轉半形、只留數字和第一個小數點。清空回 ""；一個數字都沒有
+//（輸入法沒切英文打出「ㄅ」、按到字母）回 null＝不動原本的值
+const cleanTyped = (v) => {
+  const raw = String(v ?? "").normalize("NFKC");
+  if (raw.trim() === "") return "";
+  const s = sanitizeRate(raw);
+  return /[0-9]/.test(s) ? s : null;
+};
+// 存檔一律整數字串，小數四捨五入（原本直接刪掉小數點，2252.16 會變成 225,216）
+const toIntText = (s) => (s === "" ? "" : String(Math.round(Number(s)) || 0));
+
 const money = (v) =>
   new Intl.NumberFormat("zh-TW", {
     style: "currency",
@@ -1344,6 +1355,49 @@ function getClientId() {
 
 // 會計月份 → 實際日曆年月（4月起算，1~3月落在次一日曆年）
 // 會計年度＋月份分頁若是「現在這個月」，回傳今天幾號，否則 null
+// 更新程式回報「數字到哪一天」（兩支取較早的）落在某個月的第幾天：
+// 比那個月早＝0、比那個月晚＝31（整月都有了）、沒有回報＝null（不判斷）
+function feedCoverDay(feedDataTo, feedDataToShopee, year, monthTab) {
+  if (!feedDataTo || !feedDataToShopee) return null;
+  const end = String(feedDataTo < feedDataToShopee ? feedDataTo : feedDataToShopee);
+  const { calendarYear, calendarMonth } = getCalendarYearMonth(year, monthTab);
+  const monthKey = `${calendarYear}-${String(calendarMonth).padStart(2, "0")}`;
+  const endKey = end.slice(0, 7);
+  return endKey < monthKey ? 0 : endKey > monthKey ? 31 : Number(end.slice(8, 10)) || 0;
+}
+
+// 還沒進來的日子：更新程式回報的資料迄日之後、而且那支程式管的通路一毛都沒有。
+// 兩支分開記（web＝網店／POS 那支、shopee＝蝦皮那支），只有一支沒跑成也認得出來；
+// 迄日以內真的做 0 元、或老闆自己先打了數字的日子都不算（2026-12-22）
+function missingFeedDays(monthState, feedDataTo, feedDataToShopee, year, monthTab, lastDay) {
+  const list = (end, keys) => {
+    const cover = feedCoverDay(end, end, year, monthTab);
+    const out = [];
+    if (monthState && cover != null)
+      for (let d = cover + 1; d <= lastDay; d++)
+        if (keys.every((k) => sumMonthRange(monthState, d, d, k) === 0)) out.push(d);
+    return out;
+  };
+  return {
+    web: list(feedDataTo, ["web", "pos"]),
+    shopee: list(feedDataToShopee, ["shopee"]),
+  };
+}
+
+// 百分比先四捨五入到畫面上的位數：避免印出「-0.0%」，正負號跟顏色也才會跟看到的數字一致
+const round1 = (v) => Number(v.toFixed(1)) || 0;
+
+// [19,20,21,25] → 「19–21、25 日」
+function dayListText(days) {
+  const runs = [];
+  days.forEach((d) => {
+    const r = runs[runs.length - 1];
+    if (r && r[1] === d - 1) r[1] = d;
+    else runs.push([d, d]);
+  });
+  return `${runs.map(([a, b]) => (a === b ? a : `${a}–${b}`)).join("、")} 日`;
+}
+
 function runningDayOf(year, monthTab) {
   const { calendarYear, calendarMonth } = getCalendarYearMonth(year, monthTab);
   const t = new Date();
@@ -1393,6 +1447,7 @@ function downloadFile(content, filename, type) {
 // 解析失敗、非數字或負數回傳 null（代表略過不覆寫），絕不靜默塞錯值
 function parsePastedNumber(cell) {
   const s = String(cell ?? "")
+    .normalize("NFKC")
     .replace(/NT\$|[,$%\s]/g, "")
     .trim();
   if (!s) return null;
@@ -1552,11 +1607,54 @@ function sanitizeAllYears(data) {
       );
     });
   });
+  // 雲端還沒有的月份（例如 4/1 新年度第一天）：通路與廣告渠道照最近一個有的月份。
+  // 原本用寫死的 MOMO／其他，PChome、Coupang、Pinkoi、Amazon 沒有地方打，
+  // 而且一打字就把少欄的清單存上雲端，之後每個月都照抄（2026-12-22）
+  // 只補到下一個年度：通路清單跟預設不同的月份會被當成「有資料」存下來，
+  // 一路補到 2054 年的話，匯入備份那種整份寫入會超過雲端一份文件 1MB 的上限
+  const nextFy = currentFiscalYear() + 1;
+  let last = null;
+  YEAR_OPTIONS.filter((year) => Number(year) <= nextFy).forEach((year) =>
+    MONTH_TABS.forEach((month) => {
+      if (data[year]?.[month]) {
+        last = result[year][month];
+        return;
+      }
+      if (!last || monthHasData(result[year][month])) return;
+      if (result[year] === fallback[year]) result[year] = { ...fallback[year] };
+      // 每一列的欄位也照新的通路重建：留著預設的「其他」，存檔再讀回來會多一欄
+      const blank = (keys) => Object.fromEntries(keys.map((k) => [k, ""]));
+      const keys = [...FIXED_CHANNELS.map((c) => c.key), ...last.dynamicChannels];
+      result[year][month] = {
+        ...result[year][month],
+        rows: result[year][month].rows.map((r) => ({ day: r.day, ...blank(keys) })),
+        dynamicChannels: [...last.dynamicChannels],
+        adChannels: [...last.adChannels],
+        adSpend: blank(last.adChannels),
+      };
+    })
+  );
   return result;
 }
 
+// 一個月實際填了哪些數字（不管欄位順序與空格），用來判斷兩份資料是不是同一份
+function monthSignature(ms) {
+  if (!ms) return "";
+  const pack = (o) =>
+    Object.keys(o || {})
+      .filter((k) => k !== "day" && String(o[k] ?? "").trim() !== "")
+      .sort()
+      .map((k) => `${k}=${o[k]}`)
+      .join(",");
+  return JSON.stringify([
+    (ms.rows || []).map((r) => `${r.day}:${pack(r)}`),
+    pack(ms.adSpend),
+    pack(ms.orderOverrides),
+  ]);
+}
+
 // 合併月份資料時保留「bot 代管欄位」的最新值（base 為底，auto 欄位取 authoritative）。
-// undo/redo 還原與開機髒月合併都用它——避免把 bot 已校正的自動欄位回滾成舊值
+// 開機合併「上次沒存上雲的月份」時用——避免把 bot 已校正的自動欄位回滾成舊值
 // handDay：進行中月份的「今天」——那一列的網店／POS／蝦皮是老闆白天手 key 的進度
 // （拍板 #3），bot 次日才會寫，今天還不是 bot 代管；照 base 保留，否則復原鍵對它無效、
 // 開機合併未上雲月份時會被雲端的空字串清掉（2026-09-23 稽核 LOW）
@@ -1616,7 +1714,25 @@ function monthHasData(monthState) {
   return result;
 }
 
-function computeMonthHasData(monthState) {
+function currentFiscalYear() {
+  const t = new Date();
+  return t.getMonth() >= 3 ? t.getFullYear() : t.getFullYear() - 1;
+}
+
+// 這個月要不要存上雲端。下一個年度：一個數字都沒打、通路又跟今年 3 月一樣，
+// 就是系統先補出來的空白月份，不存——存了以後，今年再加／刪通路就帶不過去（2026-12-22）
+function shouldStoreMonth(all, year, monthTab) {
+  const ms = all?.[year]?.[monthTab];
+  if (!monthHasData(ms)) return false;
+  const fy = currentFiscalYear();
+  // 只有下一個年度會自動補通路；更後面的年度沒人補，有調過就要存
+  if (Number(year) !== fy + 1 || monthHasNumbers(ms)) return true;
+  const ref = all?.[String(fy)]?.["3月"];
+  const same = (k) => (ms[k] || []).join(",") === (ref?.[k] || []).join(",");
+  return !(ref && same("dynamicChannels") && same("adChannels"));
+}
+
+function monthHasNumbers(monthState) {
   if (
     (monthState.rows || []).some((r) =>
       Object.keys(r).some(
@@ -1637,6 +1753,11 @@ function computeMonthHasData(monthState) {
     )
   )
     return true;
+  return false;
+}
+
+function computeMonthHasData(monthState) {
+  if (monthHasNumbers(monthState)) return true;
   if (
     (monthState.dynamicChannels || []).join(",") !==
     DEFAULT_DYNAMIC_CHANNELS.join(",")
@@ -1662,7 +1783,7 @@ function pruneAllYears(all) {
     }
     const kept = {};
     MONTH_TABS.forEach((m) => {
-      if (monthHasData(months[m])) kept[m] = months[m];
+      if (shouldStoreMonth(all, year, m)) kept[m] = months[m];
     });
     if (Object.keys(kept).length) out[year] = kept;
   });
@@ -1894,8 +2015,10 @@ function feedFreshness(feedAt, feedAtShopee, feedDataTo, feedDataToShopee) {
   const a = new Date(feedAt);
   const b = new Date(feedAtShopee);
   const oldest = a < b ? a : b;
-  const which = a < b ? "網店/POS" : "蝦皮";
   const hours = (Date.now() - oldest.getTime()) / 3600000;
+  // 兩支都超過 26 小時沒跑＝三個通路都停了，不能只寫其中一邊
+  const bothStale = Date.now() - Math.max(a.getTime(), b.getTime()) > 26 * 3600000;
+  const which = bothStale ? "網店/POS/蝦皮" : a < b ? "網店/POS" : "蝦皮";
   const stale = hours > 26;
   const parseDay = (s) => {
     if (!s) return null;
@@ -1942,22 +2065,22 @@ function FeedBadge({ feedAt, feedAtShopee, feedDataTo, feedDataToShopee, loading
         className="sync-badge feed-badge sync-error"
         role="status"
         aria-live="polite"
-        title={`${missing} 餵數從未成功執行；另一支最後更新 ${new Date(stamps[0]).toLocaleString("zh-TW")}`}
+        title={`${missing}從來沒有自動更新成功過；另一邊最後更新 ${new Date(stamps[0]).toLocaleString("zh-TW")}`}
       >
         <AlertTriangle size={13} />
-        <span>{missing} 餵數無紀錄</span>
+        <span>{missing}沒有更新紀錄</span>
       </div>
     );
   }
   const fr = feedFreshness(feedAt, feedAtShopee, feedDataTo, feedDataToShopee);
   if (fr) {
-    const { stale, lagging, which, hours, label, reported } = fr;
+    const { stale, lagging, which, label, reported } = fr;
     // 正常態直接講「數據至哪一天」——老闆每天想確認的是這個，不是腳本幾小時前活過；
     // 「數據至」比昨天還舊（今晨兩班都還沒跑）給藍色「待今晨補數」不給綠勾；
     // 異常態才報中斷小時數
-    const detail = `網店/POS：${new Date(feedAt).toLocaleString("zh-TW")}；蝦皮：${new Date(
+    const detail = `最後更新　網店/POS：${new Date(feedAt).toLocaleString("zh-TW")}；蝦皮：${new Date(
       feedAtShopee
-    ).toLocaleString("zh-TW")}${reported ? "（資料迄日由腳本回報）" : "（資料迄日依心跳時間推算）"}`;
+    ).toLocaleString("zh-TW")}${reported ? "" : "（數字到哪一天是照更新時間推算的）"}`;
     return (
       <div
         className={`sync-badge feed-badge ${
@@ -1977,10 +2100,10 @@ function FeedBadge({ feedAt, feedAtShopee, feedDataTo, feedDataToShopee, loading
         )}
         <span>
           {stale
-            ? `${which} 餵數中斷 ${Math.floor(hours)} 小時`
+            ? `${which}沒更新，停在 ${label}`
             : lagging
-            ? `數據至 ${label}（待今晨補數）`
-            : `數據至 ${label} ✓`}
+            ? `數字到 ${label}（今天早上的還沒進來）`
+            : `數字到 ${label} ✓`}
         </span>
       </div>
     );
@@ -1995,11 +2118,11 @@ function FeedBadge({ feedAt, feedAtShopee, feedDataTo, feedDataToShopee, loading
         title={
           loading
             ? "正在讀取雲端資料"
-            : "尚未收到自動餵數紀錄（首次執行排程後出現）"
+            : "還沒有自動更新的紀錄"
         }
       >
         <Cloud size={13} />
-        <span>{loading ? "自動餵數：讀取中…" : "自動餵數：無紀錄"}</span>
+        <span>{loading ? "數字讀取中…" : "沒有自動更新紀錄"}</span>
       </div>
     );
   }
@@ -2010,13 +2133,13 @@ function FeedBadge({ feedAt, feedAtShopee, feedDataTo, feedDataToShopee, loading
       className={`sync-badge ${stale ? "sync-error" : "sync-synced"}`}
       role="status"
       aria-live="polite"
-      title={`最後餵數：${new Date(feedAt).toLocaleString("zh-TW")}`}
+      title={`最後更新：${new Date(feedAt).toLocaleString("zh-TW")}`}
     >
       {stale ? <AlertTriangle size={13} /> : <CheckCircle2 size={13} />}
       <span>
         {stale
-          ? `餵數中斷 ${Math.floor(hours)} 小時`
-          : `自動餵數 ${hours < 1.5 ? "1 小時內" : Math.floor(hours) + " 小時前"}`}
+          ? `${Math.floor(hours)} 小時沒更新`
+          : `自動更新 ${hours < 1.5 ? "1 小時內" : Math.floor(hours) + " 小時前"}`}
       </span>
     </div>
   );
@@ -2054,64 +2177,61 @@ function TooltipCard({
   payload,
   label,
   runningMonth,
-  runningYoY,
-  runningLastYear,
-  runningDays,
+  compare,
 }) {
   if (!active || !payload?.length) return null;
   const actual = (payload.find((p) => p.dataKey === "actual") || {}).value || 0;
   const lastYearFull =
     (payload.find((p) => p.dataKey === "lastYear") || {}).value || 0;
   const target = (payload.find((p) => p.dataKey === "target") || {}).value || 0;
-  // 進行中月份：「去年同期」與 YoY 一律用「同日區間（1~昨日）」口徑，
-  // 三個數字同口徑才對得上；沒有同日區間基期時 YoY 顯示「—」而非退回整月假負值
+  // 還沒過完、或數字還沒齊的月份：去年與百分比都用「有數字的那幾天」，跟卡片同一套；
+  // 本月一天都還沒有時，去年那格是整月，百分比顯示「—」而不是假的負值
   const isRunning = label === runningMonth;
-  const lastYear =
-    isRunning && runningLastYear != null ? runningLastYear : lastYearFull;
-  const yoy = isRunning
-    ? runningYoY != null
-      ? runningYoY.toFixed(1)
-      : null
+  const cmp = compare?.[label] || null;
+  const lastYear = cmp ? cmp.lastYear : lastYearFull;
+  const yoy = cmp
+    ? cmp.yoy
     : // 未來月份（本年實績還是 0）或沒有去年基期：顯示「—」，不印紅字 -100%
-    lastYear > 0 && actual > 0
-    ? (((actual - lastYear) / lastYear) * 100).toFixed(1)
+    !isRunning && lastYear > 0 && actual > 0
+    ? round1(((actual - lastYear) / lastYear) * 100)
     : null;
   const achieve = target > 0 ? ((actual / target) * 100).toFixed(1) : "0.0";
-  const yoyPositive = yoy != null && Number(yoy) >= 0;
+  const yoyPositive = yoy != null && yoy >= 0;
   return (
     <div className="tooltip-card">
       <div className="tooltip-month">
         {label}
-        {isRunning && <span className="tooltip-running">月進行中</span>}
+        {(isRunning || cmp) && (
+          <span className="tooltip-running">{isRunning ? "這個月還沒過完" : "數字還沒齊"}</span>
+        )}
       </div>
       <div className="tooltip-list">
         <div className="tooltip-row">
           <span className="tooltip-label-dot actual" />
-          <span className="tooltip-label">本年實績</span>
+          <span className="tooltip-label">今年</span>
           <strong className="tooltip-val mono">{num(actual)}</strong>
         </div>
         <div className="tooltip-row">
           <span className="tooltip-label-dot last" />
           <span className="tooltip-label sec">
-            {/* 月初還沒有資料（runningDays＝0）時同日區間不存在，數字其實是去年整月 */}
-            {isRunning && runningLastYear != null
-              ? `去年同期（1-${runningDays}）`
+            {cmp
+              ? `去年同期（${cmp.label}）`
               : isRunning
               ? "去年整月"
-              : "去年同期"}
+              : "去年同月"}
           </span>
           <span className="tooltip-val mono sec">{num(lastYear)}</span>
         </div>
-        {isRunning && runningLastYear != null && lastYearFull > 0 && (
+        {cmp && lastYearFull > 0 && (
           <div className="tooltip-row">
             <span className="tooltip-label sec">去年整月</span>
             <span className="tooltip-val mono sec">{num(lastYearFull)}</span>
           </div>
         )}
         <div className="tooltip-yoy-box">
-          <span>{isRunning ? "同期 YoY" : "YoY"}</span>
+          <span>{isRunning || cmp ? "比去年同期" : "比去年"}</span>
           <strong className={yoy == null ? "" : yoyPositive ? "yoy-pos" : "yoy-neg"}>
-            {yoy == null ? "—" : `${yoyPositive ? "+" : ""}${yoy}%`}
+            {yoy == null ? "—" : `${yoyPositive ? "+" : ""}${yoy.toFixed(1)}%`}
           </strong>
         </div>
         {target > 0 && (
@@ -2239,6 +2359,7 @@ function Dashboard() {
   const [histVer, setHistVer] = useState(0);
   // 目前聚焦中的輸入格 id：聚焦顯示原始數字、失焦顯示千分位
   const [focusedInput, setFocusedInput] = useState(null);
+  const [cellDraft, setCellDraft] = useState(null);
   // 日期區間篩選（如 1~10 號、18~28 號）。切換月份/年份時保留，方便同區間比對；
   // rangeEnd 預設 31，換月時會自動夾到該月天數
   const [rangeStart, setRangeStart] = useState(1);
@@ -2265,6 +2386,7 @@ function Dashboard() {
     }
   });
   const [authReady, setAuthReady] = useState(false);
+  const [listenTick, setListenTick] = useState(0);
   const [syncState, setSyncState] = useState("idle");
   const [lastSyncedAt, setLastSyncedAt] = useState("");
   // 儲存失敗後的自動重試訊號（5 秒後 +1 重新觸發儲存 effect）
@@ -2277,17 +2399,42 @@ function Dashboard() {
   // 腳本實際回報的資料迄日（YYYY-MM-DD），讓「數據至 M/D」字面為真
   const [feedDataTo, setFeedDataTo] = useState(null);
   const [feedDataToShopee, setFeedDataToShopee] = useState(null);
-  const [, setFreshTick] = useState(0);
+  const [freshTick, setFreshTick] = useState(0);
   // 手改自動欄位的一次性提醒（按過「知道了」後本次工作階段不再出現）
-  const [autoEditNoticeState, setAutoEditNoticeState] = useState(false);
-  const autoEditDismissedRef = useRef(false);
-  const autoEditNotice = autoEditNoticeState && !autoEditDismissedRef.current;
+  // "auto"＝明天早上會被系統的數字蓋過；"old"＝太早的日子，自動更新不會改到它
+  const [autoEditNotice, setAutoEditNoticeState] = useState(null);
+  const autoEditDismissedRef = useRef(new Set());
+  // 「太早了」那則提醒講的是哪一次改動：手機的「復原」只能退那一次
+  const autoEditUndoRef = useRef(null);
+  const autoEditFreshRef = useRef(false);
   const setAutoEditNotice = (v) => {
-    // 雲端資料還沒讀到時，輸入會被擋下來（另有「暫時不能編輯」的提醒）——沒改到任何值，
-    // 就不該再跳「手動修改的值會被校正」這一條；原本兩條一起出現，後面這條還會一直留著
-    if (v === true && !hydratedRef.current) return;
-    if (v === false) autoEditDismissedRef.current = true;
-    setAutoEditNoticeState(v);
+    // 雲端資料還沒讀到時，輸入會被擋下來（另有「暫時不能改」的提醒）——沒改到任何值，
+    // 就不該再跳這一條；原本兩條一起出現，後面這條還會一直留著
+    if (v && !hydratedRef.current) return;
+    if (!v && autoEditNotice) autoEditDismissedRef.current.add(autoEditNotice);
+    // 這一種按過「知道了」就不再跳；畫面上若還留著另一種的舊提醒，也一起收掉（講的是別格的事）
+    if (v && autoEditDismissedRef.current.has(v)) {
+      setAutoEditNoticeState(null);
+      return;
+    }
+    setAutoEditNoticeState(v || null);
+  };
+  // 07:30 那班重寫的範圍：蝦皮＝昨天那個月和前一個月；網店／POS 的日格＝到昨天為止 14 天，
+  // 單數、Google、Meta 是月累計，那 14 天碰到的月份整月重算（wr_feed.py --days 14、shopee_feed.py --recent 2）
+  // 整塊貼上時傳「貼到的最後一天」和碰到的所有通路：有任何一格明早會被蓋掉，就講會被蓋掉的那句
+  const noteAutoEdit = (keys, day) => {
+    const { calendarYear, calendarMonth } = getCalendarYearMonth(activeYear, activeMonth);
+    const t = new Date();
+    const covered = [].concat(keys).some((key) => {
+      if (key === "shopee") {
+        const from = new Date(t.getFullYear(), t.getMonth() - 1, 1);
+        return new Date(calendarYear, calendarMonth - 1, 1) >= from;
+      }
+      const from = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 13);
+      return new Date(calendarYear, calendarMonth - 1, day || getDaysInMonth(activeYear, activeMonth)) >= from;
+    });
+    autoEditFreshRef.current = !covered;
+    setAutoEditNotice(covered ? "auto" : "old");
   };
   const [theme, setTheme] = useState(() => {
     try {
@@ -2398,9 +2545,56 @@ function Dashboard() {
 
   // 每 5 分鐘重算一次餵數新鮮度顯示（>26h 會轉紅警示）
   useEffect(() => {
-    const t = setInterval(() => setFreshTick((v) => v + 1), 5 * 60 * 1000);
-    return () => clearInterval(t);
+    const bump = () => setFreshTick((v) => v + 1);
+    const t = setInterval(bump, 5 * 60 * 1000);
+    // 切回這個分頁時立刻重算一次：日期、月份、更新狀態都可能已經過了一夜
+    const onShow = () => {
+      if (!document.hidden) bump();
+    };
+    // 剛點進一格＝正要打字，跨月自動換頁要等一下。只認真的點下去：
+    // 切回視窗時瀏覽器會自己把游標放回原本那格，那不算
+    const onPointer = (e) => {
+      if (e.target?.closest?.("input")) lastEditAtRef.current = Date.now();
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("visibilitychange", onShow);
+    window.addEventListener("focus", onShow);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("visibilitychange", onShow);
+      window.removeEventListener("focus", onShow);
+    };
   }, []);
+
+  // 分頁從月底開到隔月：畫面還停在上個月，照著「1 日」那列打會蓋掉上個月 1 號的數字。
+  // 本來就在看「當時的本月」才自動換；正在看別的月份不動；3 分鐘內還在打字就先等，不半路換掉
+  const runningKeyRef = useRef(null);
+  const lastEditAtRef = useRef(0);
+  useEffect(() => {
+    const t = new Date();
+    const m = `${t.getMonth() + 1}月`;
+    const y = String(t.getMonth() >= 3 ? t.getFullYear() : t.getFullYear() - 1);
+    const key = `${y}::${m}`;
+    const prev = runningKeyRef.current;
+    if (!prev || prev === key || `${activeYear}::${activeMonth}` !== prev) {
+      runningKeyRef.current = key;
+      return;
+    }
+    // 晚半秒多再換：從別的視窗點回來時，瀏覽器先通知「視窗回來了」、才輪到點進去的那一格。
+    // 馬上換的話，點「31 日」補昨天的數字，會打進新月份的 31 日
+    const timer = setTimeout(() => {
+      if (Date.now() - lastEditAtRef.current < 3 * 60 * 1000) return;
+      runningKeyRef.current = key;
+      document.activeElement?.blur?.();
+      setSearch("");
+      setRangeStart(1);
+      setRangeEnd(31);
+      setActiveYear(y);
+      setActiveMonth(m);
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [freshTick, activeYear, activeMonth]);
 
   const monthData = allYears[activeYear][activeMonth];
   const loadMonth = (month) => setActiveMonth(month);
@@ -2442,7 +2636,10 @@ function Dashboard() {
   };
 
   const updateActiveMonth = (updater, coalesceKey = null) => {
+    const isNoticed = autoEditFreshRef.current;
+    autoEditFreshRef.current = false;
     if (blockIfNotHydrated()) return;
+    lastEditAtRef.current = Date.now();
     // coalesce key 帶入編輯階段序號：同一格「聚焦→連續輸入」合併為一步，
     // 失焦後再回來改就是新的一步（中間值可以復原回來）
     if (!isUndoingRef.current)
@@ -2452,6 +2649,8 @@ function Dashboard() {
           ? `${editSessionRef.current}|${activeMonth}|${coalesceKey}`
           : null
       );
+    if (isNoticed)
+      autoEditUndoRef.current = undoStackRef.current[undoStackRef.current.length - 1];
     dirtyRef.current = true;
     dirtyMonthsRef.current.add(`${activeYear}::${activeMonth}`);
     setAllYears((prev) => {
@@ -2496,17 +2695,14 @@ function Dashboard() {
       const safeYear = prev[entry.year] || buildYearState(entry.year);
       const restored = { ...safeYear };
       Object.keys(entry.months).forEach((m) => {
-        const snap = sanitizeMonthState(entry.months[m]);
-        const cur = safeYear[m];
-        // bot 代管欄位（AUTO_REV_KEYS 日格與單數、AUTO_AD_KEYS 廣告費）不隨復原回滾——
-        // 這些欄位的真相在 API，快照可能早於 bot 校正；復原只作用於手 key 欄位
-        //（momo/其他等未自動化通路）。用常數迭代，日後新增自動通路不會漏改
-        restored[m] = cur
-          ? mergeKeepAuto(snap, cur, runningDayOf(entry.year, m))
-          : snap;
+        // 整份照快照還原，自動欄位也一樣（2026-12-22）：原本網店／POS 等自動欄位不還原，
+        // 誤改 14 天以前的格子就永遠救不回來（每天早上只重寫近 14 天），還會倒掉別的步驟。
+        // 不會把自動更新倒回舊值：別台或餵數程式的數字一進來，復原紀錄就全部清空
+        restored[m] = sanitizeMonthState(entry.months[m]);
       });
       return { ...prev, [entry.year]: restored };
     });
+    setCellDraft(null);
     setActiveYear(entry.year);
     const monthKeys = Object.keys(entry.months);
     if (monthKeys.length === 1) setActiveMonth(monthKeys[0]);
@@ -2581,14 +2777,17 @@ function Dashboard() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  const setRowValue = (day, key, value) => {
-    if (AUTO_REV_KEYS.includes(key)) setAutoEditNotice(true);
+  const setRowValue = (day, key, raw) => {
+    const typed = cleanTyped(raw);
+    if (typed === null) return;
+    const value = toIntText(typed);
+    if (AUTO_REV_KEYS.includes(key)) noteAutoEdit(key, day);
     updateActiveMonth(
       (prev) => ({
         ...prev,
         rows: prev.rows.map((r) =>
           r.day === day
-            ? { ...r, [key]: String(value).replace(/[^0-9]/g, "") }
+            ? { ...r, [key]: String(value) }
             : r
         ),
       }),
@@ -2661,14 +2860,17 @@ function Dashboard() {
     });
   };
 
-  const setAdSpendValue = (key, value) => {
-    if (AUTO_AD_KEYS.includes(key)) setAutoEditNotice(true);
+  const setAdSpendValue = (key, raw) => {
+    const typed = cleanTyped(raw);
+    if (typed === null) return;
+    const value = toIntText(typed);
+    if (AUTO_AD_KEYS.includes(key)) noteAutoEdit(key);
     updateActiveMonth(
       (prev) => ({
         ...prev,
         adSpend: {
           ...prev.adSpend,
-          [key]: String(value).replace(/[^0-9]/g, ""),
+          [key]: String(value),
         },
       }),
       `a-${key}`
@@ -2696,8 +2898,7 @@ function Dashboard() {
   const removeAdChannel = (key) => {
     if (AUTO_AD_KEYS.includes(key)) {
       window.alert(
-        "Google／Meta／蝦皮廣告費由自動餵數維護，無法刪除——每天早上 07:30 寫入昨日並回刷近 14 天，" +
-          "刪除後仍會被寫回，反而變成看不見的隱形花費。"
+        "Google、Meta、蝦皮的廣告費每天早上 07:30 會自動寫回來，所以不能刪。"
       );
       return;
     }
@@ -2720,14 +2921,17 @@ function Dashboard() {
     });
   };
 
-  const setOrderOverride = (key, value) => {
-    if (AUTO_REV_KEYS.includes(key)) setAutoEditNotice(true);
+  const setOrderOverride = (key, raw) => {
+    const typed = cleanTyped(raw);
+    if (typed === null) return;
+    const value = toIntText(typed);
+    if (AUTO_REV_KEYS.includes(key)) noteAutoEdit(key);
     updateActiveMonth(
       (prev) => ({
         ...prev,
         orderOverrides: {
           ...(prev.orderOverrides || {}),
-          [key]: String(value).replace(/[^0-9]/g, ""),
+          [key]: String(value),
         },
       }),
       `o-${key}`
@@ -2746,20 +2950,40 @@ function Dashboard() {
   };
 
   // Firebase auth
+  const signInRef = useRef(null);
   useEffect(() => {
-    let unsub = onAuthStateChanged(fbAuth, async (user) => {
+    // 第一次登入沒成功（網路剛好斷）：自動再試，間隔 15、30、60…最多 5 分鐘，網路恢復就馬上試；
+    // 不然畫面寫「連上會自動解鎖」，其實只有重新整理才會好。不能更密：
+    // 同一個網路短時間登入太多次，Google 會擋得更久（12-22 踩過）
+    let timer = null;
+    let wait = 15000;
+    let stopped = false;
+    const signIn = async () => {
+      if (timer) clearTimeout(timer);
+      timer = null;
       try {
-        if (!user) {
-          await signInAnonymously(fbAuth);
-          return;
-        }
-        setAuthReady(true);
+        await signInAnonymously(fbAuth);
       } catch (err) {
         console.error(err);
+        if (stopped) return;
         setSyncState("error");
+        timer = setTimeout(signIn, wait);
+        wait = Math.min(wait * 2, 300000);
       }
+    };
+    const onOnline = () => {
+      if (timer) signIn();
+    };
+    window.addEventListener("online", onOnline);
+    signInRef.current = signIn;
+    const unsub = onAuthStateChanged(fbAuth, (user) => {
+      if (user) setAuthReady(true);
+      else signIn();
     });
     return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("online", onOnline);
       if (unsub) unsub();
     };
   }, []);
@@ -2769,6 +2993,7 @@ function Dashboard() {
   // - 本機有未儲存變更時不套用遠端快照，避免打字中被覆蓋
   useEffect(() => {
     if (!authReady) return;
+    let relistenTimer = null;
     const ref = doc(fbDb, FIRESTORE_COLLECTION, FIRESTORE_DOC_ID);
     const unsub = onSnapshot(
       ref,
@@ -2804,7 +3029,27 @@ function Dashboard() {
             // 乾淨狀態下照樣套用，避免整天顯示舊數＋綠色已同步
             if (!dirtyRef.current) {
               skipNextSaveRef.current = true;
-              setAllYears(sanitizeAllYears(remote.allYears));
+              const echoYears = sanitizeAllYears(remote.allYears);
+              // 回音裡夾帶了別台或餵數程式改過的月份：舊的復原紀錄會把那些改動倒回去，清掉
+              const touchedMonths = new Set(
+                [...undoStackRef.current, ...redoStackRef.current].flatMap((en) =>
+                  Object.keys(en.months).map((m) => `${en.year}::${m}`)
+                )
+              );
+              if (
+                [...touchedMonths].some((k) => {
+                  const [y, m] = k.split("::");
+                  return (
+                    monthSignature(allYearsRef.current?.[y]?.[m]) !==
+                    monthSignature(echoYears?.[y]?.[m])
+                  );
+                })
+              ) {
+                undoStackRef.current = [];
+                redoStackRef.current = [];
+                setHistVer((v) => v + 1);
+              }
+              setAllYears(echoYears);
               // 編輯期間被略過的他機成長率也一併帶上（本分頁沒改成長率時）
               if (!growthDirtyRef.current && remote.targetGrowthRate != null)
                 setTargetGrowthRate(String(remote.targetGrowthRate));
@@ -2862,10 +3107,15 @@ function Dashboard() {
         // 第一次輸入就把本機骨架整份 setDoc 蓋掉雲端既有資料
         if (docExistsRef.current) markHydrated();
         setSyncState("error");
+        // 讀取一出錯，監聽就停了、之後別台或早上更新的數字都進不來：1 分鐘後自己重新接上
+        relistenTimer = setTimeout(() => setListenTick((v) => v + 1), 60000);
       }
     );
-    return () => unsub();
-  }, [authReady]);
+    return () => {
+      if (relistenTimer) clearTimeout(relistenTimer);
+      unsub();
+    };
+  }, [authReady, listenTick]);
 
   // Local storage backup（debounce + 裁掉空白年度，避免每個按鍵全量序列化）
   useEffect(() => {
@@ -2902,6 +3152,11 @@ function Dashboard() {
     saveTimerRef.current = setTimeout(async () => {
       const pendingMonths = Array.from(dirtyMonthsRef.current);
       const fullWrite = fullWriteRef.current || !docExistsRef.current;
+      // 只是雲端送來新數字、自己沒有改任何東西：不用寫回去
+      if (!fullWrite && !pendingMonths.length && !growthDirtyRef.current) {
+        dirtyRef.current = false;
+        return;
+      }
       const inflight = inflightRef.current;
       pendingMonths.forEach((k) => inflight.set(k, (inflight.get(k) || 0) + 1));
       const settleInflight = () =>
@@ -2945,7 +3200,7 @@ function Dashboard() {
             if (monthVal)
               args.push(
                 new FieldPath("allYears", y, m),
-                monthHasData(monthVal) ? monthVal : deleteField()
+                shouldStoreMonth(allYears, y, m) ? monthVal : deleteField()
               );
           });
           if (growthWasDirty)
@@ -3097,6 +3352,13 @@ function Dashboard() {
     return cut;
   }, [todayDay, feedDataTo, feedDataToShopee, activeYear, activeMonth]);
 
+  // 小字「算到昨天／算到 N 日」：過完的月份是整月，不寫
+  const ratioUpTo = !ratioCutoffDay
+    ? ""
+    : ratioCutoffDay === todayDay - 1
+    ? "算到昨天"
+    : `算到 ${ratioCutoffDay} 日`;
+
   const ratioTotals = useMemo(() => {
     if (ratioCutoffDay == null) return totals;
     const base = Object.fromEntries(currentChannels.map((k) => [k, 0]));
@@ -3222,6 +3484,24 @@ function Dashboard() {
     return arr.filter((x) => x.value > 0).sort((a, b) => b.value - a.value);
   }, [monthData.dynamicChannels, totals, theme]);
 
+  // 各通路跟去年比（營收結構那格用）：進行中的月份比去年同一段日子，其他月份整月比整月，
+  // 跟「當月營收」卡片同一個算法。去年沒有這個通路就不給數字
+  // 回傳 undefined＝這時候不比、null＝去年這個月沒賣、"later"＝去年有賣但不在這幾天、數字＝百分比
+  const channelYoY = (key, value) => {
+    const prevYearKey = String(Number(activeYear) - 1);
+    const prev = allYears[prevYearKey]?.[activeMonth];
+    if (!prev || !monthHasData(prev)) return undefined;
+    // 月初頭幾天各通路一天多一單就差好幾倍，跟月底預估同一個門檻：滿 5 天才比
+    if (viewPeriod.running && viewPeriod.daysOf(key).length < MONTH_PROJECTION_MIN_DAYS)
+      return undefined;
+    const ly = lastYearSame(activeMonth, viewPeriod, key);
+    // 取整數才回傳：畫面寫 0% 就不會是紅字，也不會印出「-0%」
+    if (ly > 0) return Math.round(((value - viewPeriod.partial(key) - ly) / ly) * 100) || 0;
+    return sumMonthRange(prev, 1, getDaysInMonth(prevYearKey, activeMonth), key) > 0
+      ? "later"
+      : null;
+  };
+
   // 圖表以低優先權更新：連續輸入時先保持打字流暢，圖表隨後跟上
   const deferredTrendData = useDeferredValue(trendChartData);
   const deferredDonutData = useDeferredValue(donutData);
@@ -3237,6 +3517,13 @@ function Dashboard() {
   );
 
   const currentRevenue = totals.total;
+  // 這個月一塊錢都還沒有時，卡片上要說的話（跟手機版同一套說法）
+  const noRevenueText = (() => {
+    const { calendarYear: cy, calendarMonth: cm } = getCalendarYearMonth(activeYear, activeMonth);
+    const now = new Date();
+    const d = cy * 12 + cm - (now.getFullYear() * 12 + now.getMonth() + 1);
+    return d > 0 ? "這個月還沒開始" : d === 0 ? "還沒有數字" : "這個月沒有營收資料";
+  })();
   const currentChart = chartData.find((item) => item.month === activeMonth) || {
     lastYear: 0,
     target: 0,
@@ -3271,23 +3558,147 @@ function Dashboard() {
   const runningHasActual =
     !!runningMonthTab &&
     monthsWithActual.some((i) => i.month === runningMonthTab);
-  // 「已過天數」以實際資料為準：bot 只餵到昨天，但老闆會在日中手 key 今天的進度——
-  // 今天那列有數字就把今天算進去（純 bot 日子自然落在昨天），
-  // 讓區間快選、同期 YoY、配速、摘要天數都跟畫面上的金額同一口徑
+  // 今天那列有數字就把今天算進去（老闆白天會手 key 進度），否則算到昨天
   const runningState = runningMonthTab
     ? allYears[activeYear]?.[runningMonthTab]
     : null;
   const todayHasData =
     !!runningState &&
     sumMonthRange(runningState, _today.getDate(), _today.getDate()) > 0;
-  const runningElapsed = runningMonthTab
-    ? Math.max(_today.getDate() - 1, 0) + (todayHasData ? 1 : 0)
-    : 0;
+  // 日曆上過了幾天：「剩 N 天」「時間過 N%」用這個，跟更新有沒有進來無關
+  const calElapsed = !runningMonthTab
+    ? 0
+    : todayHasData
+    ? _today.getDate()
+    : Math.max(_today.getDate() - 1, 0);
+  // 每個月「拿來比的是哪幾天」：已經過去、而且數字有進來的日子。
+  // 還沒進來的（07:30 更新之前、或哪天更新沒跑成）今年跟去年都不算，
+  // 不然會拿少一天的今年去比去年完整天數，憑空多掉幾個百分點；
+  // 就算今天已經手打了數字，中間缺的那幾天一樣要扣掉。
+  // 哪一支沒來就只扣那一支管的通路：只有蝦皮沒來時，那天的網店／POS 照算——
+  // 整天丟掉的話，剛好碰到大單的日子，同期比會差十幾個百分點（2026-12-22 用 484 天回放過）
+  const periodOf = (monthTab) => {
+    const running = monthTab === runningMonthTab;
+    const dim = getDaysInMonth(activeYear, monthTab);
+    const { calendarYear, calendarMonth } = getCalendarYearMonth(activeYear, monthTab);
+    const ahead =
+      (calendarYear - _today.getFullYear()) * 12 + calendarMonth - (_today.getMonth() + 1);
+    const state = allYears[activeYear]?.[monthTab];
+    const end = running ? calElapsed : dim;
+    const gaps = missingFeedDays(
+      ahead > 0 ? null : state,
+      feedDataTo,
+      feedDataToShopee,
+      activeYear,
+      monthTab,
+      running ? _today.getDate() - 1 : dim
+    );
+    // 網店／POS 佔大宗：這個月他們一天數字都還沒有時，只憑蝦皮那一點不比，等於整天都還沒進來
+    const coreDays = end - gaps.web.length;
+    const both =
+      running && coreDays <= 0
+        ? gaps.web
+        : gaps.web.filter((d) => gaps.shopee.includes(d));
+    const missing = [...new Set([...gaps.web, ...gaps.shopee])].sort((a, b) => a - b);
+    const skipOf = (key) =>
+      key === "web" || key === "pos" ? gaps.web : key === "shopee" ? gaps.shopee : both;
+    const daysOf = (key) => {
+      const out = [];
+      for (let d = 1; d <= end; d++) if (!skipOf(key).includes(d)) out.push(d);
+      return out;
+    };
+    return {
+      running,
+      dim,
+      end,
+      missing,
+      both,
+      skipOf,
+      daysOf,
+      days: daysOf(),
+      coreDays,
+      whole: !running && !missing.length,
+      // 只有一支沒來：寫得出是哪個通路；兩支缺的日子不一樣就不點名
+      uneven: missing.length > both.length,
+      gapName: !gaps.web.length ? "蝦皮" : !gaps.shopee.length ? "網店/POS" : "",
+      // 兩支都沒來的那幾天，已經有的零星數字（例如手打的 MOMO）：比較時不算
+      partial: (key) => both.reduce((t, d) => t + sumMonthRange(state, d, d, key), 0),
+    };
+  };
+  const sumPeriod = (state, p, key, maxDay = 31) => {
+    const keys = key
+      ? [key]
+      : [...FIXED_CHANNELS.map((c) => c.key), ...(state?.dynamicChannels || [])];
+    const last = Math.min(p.end, maxDay);
+    return (state?.rows || []).reduce(
+      (t, r) =>
+        r.day > last
+          ? t
+          : t + keys.reduce((v, k) => (p.skipOf(k).includes(r.day) ? v : v + n(r[k])), 0),
+      0
+    );
+  };
+  // 去年同一段日子的營收：整個月都齊的月份＝去年整月；其他＝去年同樣那幾天
+  const lastYearSame = (monthTab, p, key) => {
+    const prevYearKey = String(Number(activeYear) - 1);
+    const prevState = allYears[prevYearKey]?.[monthTab];
+    const hasDaily = !!prevState && monthHasData(prevState);
+    const prevDim = getDaysInMonth(prevYearKey, monthTab);
+    if (p.whole)
+      return key
+        ? hasDaily ? sumMonthRange(prevState, 1, prevDim, key) : 0
+        : chartData.find((i) => i.month === monthTab)?.lastYear || 0;
+    if (!p.days.length) return 0;
+    if (hasDaily) return sumPeriod(prevState, p, key, prevDim);
+    // 去年只有月總額：按天數比例折算
+    const full = key ? 0 : chartData.find((i) => i.month === monthTab)?.lastYear || 0;
+    return Math.round((full * p.days.length) / p.dim);
+  };
+  const runningPeriod = runningMonthTab ? periodOf(runningMonthTab) : null;
+  // 有數字的天數（配速的「目前每天」、滿 5 天門檻、累計幾天都用它）
+  const runningElapsed = runningPeriod ? runningPeriod.days.length : 0;
+  // 「滿 5 天才預估」看網店／POS 有幾天數字，只有蝦皮的日子不能拿來推整個月
+  const runningCoreDays = runningPeriod ? runningPeriod.coreDays : 0;
+  const viewPeriod = periodOf(activeMonth);
+  const viewMissing = viewPeriod.missing;
+  const viewMissingKey = viewMissing.join(",");
+  const viewLastDay = viewPeriod.days[viewPeriod.days.length - 1] || 0;
+  // 缺的都在最後面、而且完全空白＝「到 N 日」就講得清楚；不然要把缺哪幾天寫出來
+  const viewGapText =
+    viewMissing.length === 0
+      ? null
+      : viewPeriod.uneven
+      ? `${dayListText(viewMissing)}${
+          viewPeriod.gapName ? `${viewPeriod.gapName}還沒進來` : "還沒齊"
+        }`
+      : viewLastDay > 0 && viewMissing[0] > viewLastDay && viewPeriod.partial() === 0
+      ? `到 ${viewLastDay} 日`
+      : `${dayListText(viewMissing)}還沒進來`;
+  // 卡片上的「含今天／到昨天／到 N 日」：電腦版、手機版同一句
+  const runningUpTo =
+    viewGapText && currentRevenue > 0
+      ? viewGapText.startsWith("到 ")
+        ? viewGapText
+        : `${todayHasData ? "含今天，" : ""}${viewGapText}`
+      : todayHasData
+      ? "含今天"
+      : runningElapsed === 0
+      ? "剛開始"
+      : "到昨天";
+  // 剛過完的月份，最後幾天可能還沒進來（1 號早上 07:30 前、或那天更新沒跑成）：
+  // 不能寫「整個月」。整個月都齊了＝null
+  const pastGapText =
+    !_isRunningMonth(activeMonth) && currentRevenue > 0 ? viewGapText : null;
+  const pastUpTo = !pastGapText
+    ? "整個月"
+    : pastGapText.startsWith("到 ")
+    ? `${pastGapText}，還沒齊`
+    : pastGapText;
   const runningFrac = runningMonthTab
     ? Math.min(runningElapsed / runningDim, 1)
     : 0;
   const runningRemainDays = runningMonthTab
-    ? Math.max(runningDim - runningElapsed, 0)
+    ? Math.max(runningDim - calElapsed, 0)
     : 0;
   const completedMonthsCount =
     monthsWithActual.length - (runningHasActual ? 1 : 0);
@@ -3295,26 +3706,23 @@ function Dashboard() {
   const effectiveMonthsUsed =
     completedMonthsCount + (runningHasActual ? runningFrac : 0);
 
-  // 去年同期（精確口徑）：過去月份整月＋進行中月份取去年「同日區間 1~昨日」；
-  // 去年該月沒有日資料時退回按天數比例折算
-  const lastYearSamePeriodOfRunning = () => {
-    if (!runningMonthTab || runningElapsed === 0) return 0;
-    const item = chartData.find((i) => i.month === runningMonthTab);
-    const full = item?.lastYear || 0;
-    const prevYearKey = String(Number(activeYear) - 1);
-    const prevState = allYears[prevYearKey]?.[runningMonthTab];
-    if (prevState && monthHasData(prevState)) {
-      const prevDim = getDaysInMonth(prevYearKey, runningMonthTab);
-      return sumMonthRange(prevState, 1, Math.min(runningElapsed, prevDim));
-    }
-    return Math.round(full * runningFrac);
-  };
-  const ytdLastYear = monthsWithActual.reduce((s, i) => {
-    if (runningMonthTab && i.month === runningMonthTab)
-      return s + lastYearSamePeriodOfRunning();
-    return s + (i.lastYear || 0);
-  }, 0);
-  const ytdYoY = ytdLastYear ? ((ytd - ytdLastYear) / ytdLastYear) * 100 : 0;
+  // 去年同期（精確口徑）：整月都齊的月份比整月，其他月份只比「數字有進來的那幾天」
+  const periods = Object.fromEntries(
+    monthsWithActual.map((i) => [i.month, periodOf(i.month)])
+  );
+  const lastYearSamePeriodOfRunning = () =>
+    runningPeriod ? lastYearSame(runningMonthTab, runningPeriod) : 0;
+  const ytdLastYear = monthsWithActual.reduce(
+    (s, i) => s + lastYearSame(i.month, periods[i.month]),
+    0
+  );
+  // 跟去年比時用的累計：扣掉「還沒進來」那幾天的零星數字，兩邊才是同樣的日子
+  const ytdCmp = monthsWithActual.reduce(
+    (s, i) => s + i.actual - periods[i.month].partial(),
+    0
+  );
+  const ytdYoY = ytdLastYear ? round1(((ytdCmp - ytdLastYear) / ytdLastYear) * 100) : 0;
+  const revenueCmp = currentRevenue - viewPeriod.partial();
 
   // 本月預估落點（進行中月份）：本月至昨日實績 ÷ 去年同日區間佔全月比重（季節加權），
   // 去年無日資料時退回線性推算——月底「需日均」達不到時，老闆真正要的是這個數字。
@@ -3324,47 +3732,72 @@ function Dashboard() {
   const monthProjection = (() => {
     if (
       !_isRunningMonth(activeMonth) ||
-      runningElapsed < MONTH_PROJECTION_MIN_DAYS ||
+      runningCoreDays < MONTH_PROJECTION_MIN_DAYS ||
       !currentRevenue
     )
       return null;
     const sp = lastYearSamePeriodOfRunning();
     const fullLY = currentChart.lastYear || 0;
     // 去年同期佔比 <5% 屬病態基期（去年頭幾天近零），退回線性推算避免爆值
+    // 不會比已經做到的還少
     if (sp > 0 && fullLY > 0 && sp / fullLY >= 0.05)
-      return Math.round(currentRevenue / (sp / fullLY));
-    return Math.round((currentRevenue / runningElapsed) * daysInMonth);
+      return Math.max(Math.round(revenueCmp / (sp / fullLY)), currentRevenue);
+    return Math.max(
+      Math.round((revenueCmp / runningElapsed) * daysInMonth),
+      currentRevenue
+    );
   })();
   // 目前日均（至昨日）：讓「需日均」有對照，一眼看出可不可及
   const currentDailyAvg =
     _isRunningMonth(activeMonth) && runningElapsed > 0
-      ? Math.round(currentRevenue / runningElapsed)
+      ? Math.round(
+          viewPeriod.uneven
+            ? currentChannels.reduce((t, k) => {
+                const days = viewPeriod.daysOf(k).length;
+                return days ? t + sumPeriod(monthData, viewPeriod, k) / days : t;
+              }, 0)
+            : revenueCmp / runningElapsed
+        )
       : null;
 
-  // 趨勢圖 tooltip 用：進行中月份的同日區間（去年 1~昨日）金額與 YoY，
-  // 依 trendChannel 口徑（全通路或單一通路）計算——實績/去年/YoY 三個數字必須同口徑
-  const runningTrendCompare = (() => {
-    if (!runningMonthTab || runningElapsed === 0) return null;
-    const chKey = trendChannel === "all" ? undefined : trendChannel;
-    const prevYearKey = String(Number(activeYear) - 1);
-    const prevState = allYears[prevYearKey]?.[runningMonthTab];
-    if (!prevState || !monthHasData(prevState)) return null;
-    const prevDim = getDaysInMonth(prevYearKey, runningMonthTab);
-    const sp = sumMonthRange(prevState, 1, Math.min(runningElapsed, prevDim), chKey);
-    const curState = allYears[activeYear]?.[runningMonthTab];
-    const actual = curState ? sumMonthRange(curState, 1, runningElapsed, chKey) : 0;
-    if (sp <= 0) return { lastYearSamePeriod: 0, yoy: null };
-    return { lastYearSamePeriod: sp, yoy: ((actual - sp) / sp) * 100 };
-  })();
+  // 趨勢圖提示框用：還沒過完、或數字還沒齊的月份，跟卡片一樣只比「有數字的那幾天」，
+  // 依 trendChannel 口徑（全通路或單一通路）——去年、百分比要跟卡片對得起來
+  const trendCompare = Object.fromEntries(
+    monthsWithActual
+      .filter((i) => !periods[i.month].whole)
+      .map((i) => {
+        const p = periods[i.month];
+        const chKey = trendChannel === "all" ? undefined : trendChannel;
+        const prevState = allYears[String(Number(activeYear) - 1)]?.[i.month];
+        const days = p.daysOf(chKey);
+        if (!days.length || !prevState || !monthHasData(prevState)) return [i.month, null];
+        // 只看一個通路、而這個通路整個月都有：照一般月份顯示，不標「還沒齊」
+        if (!p.running && chKey && days.length === p.dim) return [i.month, null];
+        const sp = lastYearSame(i.month, p, chKey);
+        const actual = sumPeriod(allYears[activeYear]?.[i.month], p, chKey);
+        return [
+          i.month,
+          {
+            lastYear: sp,
+            yoy: sp > 0 ? round1(((actual - sp) / sp) * 100) : null,
+            label:
+              !chKey && p.uneven
+                ? "同樣的日子"
+                : days[days.length - 1] === days.length
+                ? `1-${days.length}`
+                : `同樣 ${days.length} 天`,
+          },
+        ];
+      })
+  );
 
   // 當月 YoY：進行中月份比「去年同日區間（至昨日）」——與年度同期口徑一致，
   // 不再拿部分月比去年整月（那會讓每月前三週天天亮假紅字）；其他月份維持整月對整月
-  const monthYoyBase = _isRunningMonth(activeMonth)
-    ? lastYearSamePeriodOfRunning()
-    : currentChart.lastYear;
+  const monthYoyBase = lastYearSame(activeMonth, viewPeriod);
   const yoy = monthYoyBase
-    ? ((currentRevenue - monthYoyBase) / monthYoyBase) * 100
+    ? round1(((revenueCmp - monthYoyBase) / monthYoyBase) * 100)
     : 0;
+  const yoyWord = viewPeriod.whole ? "同月" : "同期";
   const annualTarget = chartData.reduce((s, i) => s + i.target, 0);
   // 同期目標（僅已有實績月份的目標加總）→ 用來判斷 AHEAD / ON TRACK / BEHIND
   // 同期目標：過去月份計整月、進行中月份依時間進度折算——
@@ -3373,21 +3806,41 @@ function Dashboard() {
   // 與年增、預估落點同一基期；去年無日資料才退回線性折算——否則前淡後旺的月份
   // 線性目標會高估，老闆明明追上去年同期、摘要第一行卻寫「落後」
   const ytdTarget = monthsWithActual.reduce((s, i) => {
-    if (!_isRunningMonth(i.month)) return s + (i.target || 0);
-    const sp = lastYearSamePeriodOfRunning();
+    const p = periods[i.month];
+    if (p.whole) return s + (i.target || 0);
+    const sp = lastYearSame(i.month, p);
     if (sp > 0)
       return s + Math.round(sp * (1 + (Number(targetGrowthRate) || 0) / 100));
-    return s + Math.round((i.target || 0) * runningFrac);
+    return s + Math.round(((i.target || 0) * p.days.length) / p.dim);
   }, 0);
-  const paceRate = ytdTarget ? (ytd / ytdTarget) * 100 : 0;
+  // 取整數再判斷，標籤才會跟畫面的數字一致；差一點點就是還沒到，最多寫 99%，
+  // 不然會一邊寫「超前」、一邊寫「比目標少」
+  const paceRaw = ytdTarget ? (ytdCmp / ytdTarget) * 100 : 0;
+  const paceRate = paceRaw < 100 ? Math.min(99, Math.round(paceRaw)) : Math.round(paceRaw);
+  // 年度狀態：沒有目標、或一天完整的數字都還沒進來時，不判超前或落後
+  const paceState =
+    ytd === 0
+      ? { text: "還沒有資料", pill: "neutral", ph: "" }
+      : ytdTarget <= 0
+      ? { text: annualTarget > 0 ? "剛開始" : "沒有目標", pill: "neutral", ph: "" }
+      : paceRate >= 100
+      ? { text: "超前", pill: "good", ph: "good" }
+      : paceRate >= 90
+      ? { text: "貼線", pill: "warn", ph: "" }
+      : { text: "落後", pill: "bad", ph: "bad" };
   // 年度預估：優先以「去年同期（到今天）佔全年比重」加權，反映季節性
   // 且不受月初部分資料污染；去年無資料時退回月均（本月按進度折算）×12
   const fullLastYear = chartData.reduce((s, i) => s + (i.lastYear || 0), 0);
-  const projectedAnnual =
-    ytdLastYear > 0 && fullLastYear > 0
-      ? Math.round(ytd / (ytdLastYear / fullLastYear))
+  // 新年度頭幾天只有一兩天的數字，拿去推全年會跳到上億或腰斬（4/1 只佔去年全年千分之一）：
+  // 跟月底預估同一個門檻，滿 5 天才給
+  const projectionReady =
+    completedMonthsCount > 0 || runningCoreDays >= MONTH_PROJECTION_MIN_DAYS;
+  const projectedAnnual = !projectionReady
+    ? 0
+    : ytdLastYear > 0 && fullLastYear > 0
+      ? Math.max(Math.round(ytdCmp / (ytdLastYear / fullLastYear)), ytd)
       : effectiveMonthsUsed > 0
-      ? Math.round((ytd / effectiveMonthsUsed) * 12)
+      ? Math.max(Math.round((ytdCmp / effectiveMonthsUsed) * 12), ytd)
       : 0;
   const annualRate = annualTarget ? (ytd / annualTarget) * 100 : 0;
   const gapToTarget = currentRevenue - currentTarget;
@@ -3406,6 +3859,10 @@ function Dashboard() {
     runningMonthTab && runningRemainDays > 0
       ? `${fullRemainingMonths} 個月＋本月 ${runningRemainDays} 天`
       : `${fullRemainingMonths} 個月`;
+  const remainShort =
+    runningMonthTab && runningRemainDays > 0
+      ? `${fullRemainingMonths} 個月＋${runningRemainDays} 天`
+      : `${fullRemainingMonths} 個月`;
   const needMonthly =
     remainingCapacity > 0
       ? Math.max(0, Math.ceil(gapToAnnual / remainingCapacity))
@@ -3418,14 +3875,26 @@ function Dashboard() {
       ? Math.max(0, Math.ceil(gapToAnnual / runningRemainDays))
       : 0;
   const avgMonthly =
-    effectiveMonthsUsed > 0 ? Math.round(ytd / effectiveMonthsUsed) : 0;
+    effectiveMonthsUsed > 0 ? Math.round(ytdCmp / effectiveMonthsUsed) : 0;
   const monthsLabelDays = Math.max(runningElapsed, runningHasActual ? 1 : 0);
   const monthsLabel = runningHasActual
     ? completedMonthsCount > 0
       ? `${completedMonthsCount}個月+${monthsLabelDays}天`
       : `本月${monthsLabelDays}天`
     : `${monthsWithActual.length} 個月`;
+  // 正在看還沒開始的年度：目標＝前一年度的營收，前一年度還沒過完就會繼續變
+  const prevYearOpen =
+    Number(activeYear) > (_today.getMonth() >= 3 ? _today.getFullYear() : _today.getFullYear() - 1);
+  const noTargetText = prevYearOpen
+    ? "前一年這個月還沒過完，目標還沒出來"
+    : "去年這個月沒有資料，算不出目標";
   const usedSeasonalProjection = ytdLastYear > 0 && fullLastYear > 0;
+  // 沒有百分比可以給時要說的原因：去年真的沒資料，跟「今年的還沒進來」是兩回事
+  const noCompareText = (lastYearFull) =>
+    lastYearFull > 0 ? "數字還沒進來，先不比" : "去年沒有資料可以比";
+  // 12 個月都過完了：不能再說「預估」
+  const yearDone =
+    !runningMonthTab && remainingCapacity === 0 && periodOf("3月").missing.length === 0;
 
   // ROAS／MER — 歸因規則（老闆定案）：
   //   網店 ROAS = 網店營收 ÷ (Google + Meta 廣告費)
@@ -3490,9 +3959,8 @@ function Dashboard() {
     const hasTarget = currentTarget > 0;
     if (!isCurrent)
       return { status: isPast ? "past" : "future", hasTarget };
-    // 已過天數＝runningElapsed（今天有手 key 進度就含今天，否則到昨天），
-    // 與區間快選、同期 YoY、runningFrac 同一口徑
-    const remaining = Math.max(daysInMonth - runningElapsed, 1);
+    // 剩幾天、時間過幾成是日曆上的事：更新還沒進來也不會多出一天（2026-12-22）
+    const remaining = Math.max(daysInMonth - calElapsed, 1);
     const needDaily = Math.max(
       0,
       Math.ceil((currentTarget - currentRevenue) / remaining)
@@ -3502,7 +3970,7 @@ function Dashboard() {
       hasTarget,
       remaining,
       needDaily,
-      timePct: (runningElapsed / daysInMonth) * 100,
+      timePct: (calElapsed / daysInMonth) * 100,
     };
   }, [
     activeYear,
@@ -3510,47 +3978,67 @@ function Dashboard() {
     daysInMonth,
     currentTarget,
     currentRevenue,
-    runningElapsed,
+    calElapsed,
   ]);
 
   // 自動生成的戰情摘要：年度進度 → 全年預估與配速 → 本月現況，
   // 一鍵複製直接貼 LINE 回報，不用自己抄數字
   const execBrief =
     ytd === 0
-      ? `【FY${activeYear} 戰情摘要】尚未有營收資料。`
+      ? `【FY${activeYear} 戰情摘要】還沒有營收資料。`
       : [
           `【FY${activeYear} 戰情摘要】累計 ${money(ytd)}（${monthsLabel}），達年度目標 ${annualRate.toFixed(
             1
-          )}%，同期進度 ${paceRate.toFixed(0)}%（${
-            paceRate >= 100 ? "超前" : paceRate >= 90 ? "貼線" : "落後"
-          }）${
+          )}%${
+            ytdTarget > 0
+              ? `，同期進度 ${paceRate.toFixed(0)}%（${paceState.text}）`
+              : ""
+          }${
             ytdLastYear > 0
-              ? `、年增 ${ytdYoY >= 0 ? "+" : ""}${ytdYoY.toFixed(1)}%`
+              ? `、比去年同期 ${ytdYoY >= 0 ? "+" : ""}${ytdYoY.toFixed(1)}%`
               : ""
           }。`,
-          `全年預估 ${money(projectedAnnual)}（${
-            usedSeasonalProjection ? "季節加權" : "月均推算"
-          }），${
-            projectedAnnual >= annualTarget
-              ? `可望超標 ${money(projectedAnnual - annualTarget)}`
-              : `距目標差 ${money(annualTarget - projectedAnnual)}`
+          `${
+            yearDone
+              ? `全年 ${money(ytd)}`
+              : !projectionReady
+              ? `滿 ${MONTH_PROJECTION_MIN_DAYS} 天後才會預估全年`
+              : `預估全年 ${money(projectedAnnual)}（${
+                  usedSeasonalProjection ? "照去年走勢" : "照目前平均"
+                }）`
+          }${
+            !projectionReady || !annualTarget
+              ? ""
+              : projectedAnnual >= annualTarget
+              ? `，比目標多 ${money(projectedAnnual - annualTarget)}`
+              : `，比目標少 ${money(annualTarget - projectedAnnual)}`
           }${
             remainingCapacity > 0
               ? lastFiscalMonth
-                ? `，剩 ${runningRemainDays} 天需日均 ${money(needDailyAnnual)} 才達年度目標`
-                : `，剩餘需月均 ${money(needMonthly)}`
+                ? needDailyAnnual > 0
+                  ? `，剩 ${runningRemainDays} 天每天要 ${money(needDailyAnnual)} 才達到年度目標`
+                  : "，年度目標已經達到"
+                : needMonthly > 0
+                ? `，剩下每月要 ${money(needMonthly)}`
+                : "，年度目標已經達到"
               : // 3/31 當天手 key 了進度，剩餘產能雖是 0，但這一天還沒過完，不可宣告「已完整」
               runningMonthTab
               ? ""
-              : "，全年實績已完整"
+              : ""
           }。`,
-          `${activeMonth}${
-            paceInfo.status === "past" ? "收官" : "實績"
+          paceInfo.status === "future" && currentRevenue === 0
+            ? `${activeMonth}還沒開始${currentTarget > 0 ? `，目標 ${money(currentTarget)}` : ""}。`
+            : `${activeMonth}${
+            paceInfo.status === "past"
+              ? pastGapText
+                ? pastGapText.startsWith("到 ") ? pastGapText : `（${pastGapText}）`
+                : "整個月"
+              : "做了"
           } ${money(currentRevenue)}${
             currentTarget > 0 ? `（達成 ${achieveRate.toFixed(1)}%）` : ""
           }${
             monthProjection && currentTarget > 0
-              ? `，預估收 ${money(monthProjection)}（~${(
+              ? `，預估整月 ${money(monthProjection)}（${(
                   (monthProjection / currentTarget) *
                   100
                 ).toFixed(0)}%）`
@@ -3558,9 +4046,9 @@ function Dashboard() {
           }${
             paceInfo.status === "current" && paceInfo.hasTarget
               ? paceInfo.needDaily > 0
-                ? `，剩 ${paceInfo.remaining} 天需日均 ${money(
+                ? `，剩 ${paceInfo.remaining} 天每天要 ${money(
                     paceInfo.needDaily
-                  )}${currentDailyAvg ? `（目前日均 ${money(currentDailyAvg)}）` : ""}`
+                  )}${currentDailyAvg ? `（目前 ${money(currentDailyAvg)}）` : ""}`
                 : "，本月已達標"
               : ""
           }。`,
@@ -3571,18 +4059,18 @@ function Dashboard() {
     // 餵數逾時就先確認再複製，避免低報數字直接進 LINE
     const warns = [];
     const fr = feedFreshness(feedAt, feedAtShopee, feedDataTo, feedDataToShopee);
-    if (fr?.stale) warns.push(`${fr.which} 餵數已中斷 ${Math.floor(fr.hours)} 小時`);
+    if (fr?.stale) warns.push(`${fr.which}的數字停在 ${fr.label}，還沒更新`);
     else if (fr?.lagging)
-      warns.push(`數據只到 ${fr.label}，今晨尚未補數——摘要會少一天`);
+      warns.push(`數字只到 ${fr.label}，今天早上的還沒進來`);
     [
       ["網店/POS", feedAt],
       ["蝦皮", feedAtShopee],
     ].forEach(([name, ts]) => {
-      if (!ts) warns.push(`${name} 餵數無紀錄`);
+      if (!ts) warns.push(`${name}沒有自動更新的紀錄`);
     });
     if (
       warns.length &&
-      !window.confirm(`⚠ ${warns.join("；")}——摘要可能低報，仍要複製？`)
+      !window.confirm(`⚠ ${warns.join("；")}。摘要的數字會偏低，還是要複製嗎？`)
     )
       return;
     try {
@@ -3591,7 +4079,7 @@ function Dashboard() {
       setTimeout(() => setBriefCopied(false), 2000);
     } catch (err) {
       console.error(err);
-      window.alert("複製失敗，請手動選取摘要文字複製。");
+      window.alert("複製失敗，請用滑鼠選取摘要文字再複製。");
     }
   };
 
@@ -3623,11 +4111,29 @@ function Dashboard() {
   // ⚠ 2026-09-04 教訓：曾把對照窗口自動砍到「有資料的最後一天」，結果選 1-15 卻顯示
   // 「去年同期(1-4日)」＝ UI 偷改老闆的選擇，看起來像卡住。數字不動手腳，
   // 改成在進行中月份選到「還沒有資料的天數」時掛一片提醒 chip，讓偏低的年增有解釋。
-  const lastDataDay = _isRunningMonth(activeMonth) ? runningElapsed : effRangeEnd;
-  const rangeIncomplete =
-    _isRunningMonth(activeMonth) && effRangeEnd > lastDataDay;
-  // 區間內「還沒發生」的天數：要扣掉起日，否則選 25-30 日時會說「含 27 天未發生」
-  const rangeMissingDays = effRangeEnd - Math.max(lastDataDay, effRangeStart - 1);
+  const lastDataDay = viewPeriod.whole ? effRangeEnd : viewLastDay;
+  // 區間裡完全沒有數字的日子（還沒到的、該進來卻還沒進來的），跟只進來一部分的日子
+  const inRange = (d) => d >= effRangeStart && d <= effRangeEnd;
+  const rangeEmptyCount = viewPeriod.whole
+    ? 0
+    : effRangeEnd - effRangeStart + 1 - viewPeriod.days.filter(inRange).length;
+  const rangeUneven = viewMissing.filter((d) => inRange(d) && !viewPeriod.both.includes(d));
+  const rangeGaps = viewPeriod.both.filter((d) => inRange(d) && d < lastDataDay);
+  const rangeIncomplete = rangeEmptyCount > 0 || rangeUneven.length > 0;
+  const rangeNote =
+    lastDataDay === 0
+      ? "這個月的數字還沒進來"
+      : [
+          effRangeEnd > lastDataDay ? `數字只到 ${lastDataDay} 日` : "",
+          rangeGaps.length ? `${dayListText(rangeGaps)}還沒進來` : "",
+          rangeUneven.length
+            ? `${dayListText(rangeUneven)}${
+                viewPeriod.gapName ? `${viewPeriod.gapName}還沒進來` : "還沒齊"
+              }`
+            : "",
+        ]
+          .filter(Boolean)
+          .join("，");
 
   const rangeStats = useMemo(() => {
     const prevYearKey = String(Number(activeYear) - 1);
@@ -3638,7 +4144,10 @@ function Dashboard() {
           effRangeStart,
           Math.min(effRangeEnd, getDaysInMonth(prevYearKey, activeMonth))
         )
-      : 0;
+      : // 2023 年度只留了每月總額：看整個月就用總額比，看某幾天就說沒有每日資料
+      effRangeStart === 1 && effRangeEnd >= daysInMonth
+      ? currentChart.lastYear || null
+      : null;
     const idx = MONTH_TABS.indexOf(activeMonth);
     const prevMonthTab = idx === 0 ? MONTH_TABS[11] : MONTH_TABS[idx - 1];
     const prevMonthYear =
@@ -3652,7 +4161,7 @@ function Dashboard() {
         )
       : 0;
     return { lastYear, prevMonth, prevMonthTab };
-  }, [allYears, activeYear, activeMonth, effRangeStart, effRangeEnd]);
+  }, [allYears, activeYear, activeMonth, effRangeStart, effRangeEnd, daysInMonth, currentChart.lastYear]);
 
   // 區間裡一天都還沒發生（2026-11-13）：還沒開始的月份、每月 1 號早上資料還沒進來、
   // 或進行中月份選到的全是未來的天數。合計一定是 0，照算會顯示「去年同期 -100.0%」
@@ -3664,19 +4173,16 @@ function Dashboard() {
     (_activeCal.calendarYear === _today.getFullYear() &&
       _activeCal.calendarMonth > _today.getMonth() + 1);
   const rangeNotStarted =
-    rangeTotals.total === 0 &&
-    (_isRunningMonth(activeMonth)
-      ? effRangeStart > lastDataDay
-      : _activeIsFuture);
+    (_activeIsFuture && rangeTotals.total === 0) ||
+    rangeEmptyCount === effRangeEnd - effRangeStart + 1;
 
   const rangeYoY =
     !rangeNotStarted && rangeStats.lastYear > 0
-      ? ((rangeTotals.total - rangeStats.lastYear) / rangeStats.lastYear) * 100
+      ? round1(((rangeTotals.total - rangeStats.lastYear) / rangeStats.lastYear) * 100)
       : null;
   const rangeMoM =
     !rangeNotStarted && rangeStats.prevMonth > 0
-      ? ((rangeTotals.total - rangeStats.prevMonth) / rangeStats.prevMonth) *
-        100
+      ? round1(((rangeTotals.total - rangeStats.prevMonth) / rangeStats.prevMonth) * 100)
       : null;
 
   // 表格底部總計：全月時顯示月總計，選了區間就顯示區間總計
@@ -3710,6 +4216,10 @@ function Dashboard() {
       .forEach((r) => {
         const total = rowTotal(r, currentChannels);
         if (total <= 0) return;
+        // 今天還沒過完，半天的數字不能當一整天去平均（跟異常標記同一個道理）
+        if (runningDayOf(activeYear, activeMonth) === Number(r.day)) return;
+        // 只進來一部分的日子（例如只有蝦皮）也不能當一整天
+        if (viewMissing.includes(Number(r.day))) return;
         if (dayInfo[r.day]?.isOff) {
           weSum += total;
           weDays++;
@@ -3722,10 +4232,10 @@ function Dashboard() {
     const avgWeekend = weDays ? Math.round(weSum / weDays) : 0;
     const diffPct =
       avgWeekday > 0 && avgWeekend > 0
-        ? ((avgWeekend - avgWeekday) / avgWeekday) * 100
+        ? Math.round(((avgWeekend - avgWeekday) / avgWeekday) * 100) || 0
         : null;
     return { avgWeekday, avgWeekend, wdDays, weDays, diffPct };
-  }, [monthData.rows, currentChannels, effRangeStart, effRangeEnd, dayInfo]);
+  }, [monthData.rows, currentChannels, effRangeStart, effRangeEnd, dayInfo, activeYear, activeMonth, todayKey, viewMissingKey]);
 
   // 異常偵測 — 平日/假日（含國定假日）分開比較基準，
   // 避免正常的週末或連假高峰被誤標「異常高」；
@@ -3743,12 +4253,14 @@ function Dashboard() {
     const lastFlaggableDay =
       monthStart > today ? 0 : isCurrentMonth ? today.getDate() - 1 : daysInMonth;
     // 進行中月份的「今天」那列是老闆手 key 到一半的進度（拍板 #3），不是完整的一天：
-    // 不可拿來打「異常低／異常高」，也不可拉低其他天的比較基準（14 個早上有 3 個被誤標）
+    // 不可拿來打「異常低／異常高」，也不可拉低其他天的比較基準（14 個早上有 3 個被誤標）。
+    // 更新還沒寫到的日子只是「還沒進來」，不是「無營收」或「異常低」，同樣整天不看
     const dailyTotals = monthData.rows
       .filter(
         (r) =>
           r.day <= daysInMonth &&
-          !(isCurrentMonth && Number(r.day) >= today.getDate())
+          !(isCurrentMonth && Number(r.day) >= today.getDate()) &&
+          !viewMissing.includes(Number(r.day))
       )
       .map((row) => ({
         day: row.day,
@@ -3788,6 +4300,7 @@ function Dashboard() {
     activeYear,
     activeMonth,
     dayInfo,
+    viewMissingKey,
     todayKey,
   ]);
 
@@ -3820,9 +4333,42 @@ function Dashboard() {
     requestAnimationFrame(() => el.select());
   };
 
-  const handleCellBlur = () => setFocusedInput(null);
+  const handleCellBlur = () => {
+    imeRef.current = null;
+    setFocusedInput(null);
+    setCellDraft(null);
+  };
+
+  // imeRef：這一格剛擋掉過「沒有數字」的輸入，之後還混著注音／字母的輸入一律再全選，
+  // 直到真的打進數字為止（組字結束時瀏覽器會把注音補到舊數字後面，再打就變 7601580）
+  const imeRef = useRef(null);
+  const typeCell = (id, commit) => (e) => {
+    const el = e.target;
+    const raw = el.value.normalize("NFKC");
+    const typed = cleanTyped(raw);
+    if (typed === null || (imeRef.current === id && /[^0-9.,\s]/.test(raw))) {
+      imeRef.current = id;
+      requestAnimationFrame(() => {
+        if (document.activeElement === el) el.select();
+      });
+      return;
+    }
+    imeRef.current = null;
+    setCellDraft(hydratedRef.current && typed.includes(".") ? { id, text: typed } : null);
+    commit(typed);
+  };
+  // 廣告費、單數格的貼上：跟每日表格同一套規則（1,860.50 → 1861），只取第一格
+  const pasteOne = (commit) => (e) => {
+    e.preventDefault();
+    const text = (e.clipboardData?.getData("text") ?? "").trim();
+    const v = parsePastedNumber(text.split(/[\n\t]/)[0]);
+    if (v === null) return;
+    setCellDraft(null);
+    commit(v);
+  };
 
   const displayCell = (raw, id) => {
+    if (focusedInput === id && cellDraft?.id === id) return cellDraft.text;
     const s = String(raw ?? "");
     if (focusedInput === id || s === "") return s;
     return num(s);
@@ -3866,6 +4412,8 @@ function Dashboard() {
   // Excel 多格貼上：換行 = 往下天數、Tab = 往右通路；
   // 空白格略過不覆寫，超出當月天數或通路數的部分自動丟棄
   const handleCellPaste = (day, startKey) => (e) => {
+    // 這一格剛打過小數時畫面顯示的是草稿：不清掉，貼上的數字看不到，接著打還會把它蓋掉
+    setCellDraft(null);
     const text = e.clipboardData?.getData("text") ?? "";
     // 只去掉結尾一個換行（Excel 複製必帶），不可整段 trim：範圍開頭的空白格
     // （\r\n、\t）是「往下／往右位移」的一部分，trim 掉數字就落到錯的日子或通路
@@ -3884,10 +4432,15 @@ function Dashboard() {
     if (!lines.length) return;
     const startCol = currentChannels.indexOf(startKey);
     if (startCol === -1) return;
+    // 整塊貼上是一天接一天往下寫：搜尋中或只看某幾天時，會寫到畫面上看不見的日期，
+    // 先把整段都顯示出來
+    if (lines.length > 1) showAllDaysFor(day, Math.min(day + lines.length - 1, daysInMonth));
     // 多格貼上若覆蓋到自動欄位（web/pos），同樣要出提醒（單格輸入已有）
     const maxCols = Math.max(...lines.map((l) => l.split("\t").length));
     const touched = currentChannels.slice(startCol, startCol + maxCols);
-    if (touched.some((k) => AUTO_REV_KEYS.includes(k))) setAutoEditNotice(true);
+    const touchedAuto = touched.filter((k) => AUTO_REV_KEYS.includes(k));
+    if (touchedAuto.length)
+      noteAutoEdit(touchedAuto, Math.min(day + lines.length - 1, daysInMonth));
     updateActiveMonth((prev) => ({
       ...prev,
       rows: prev.rows.map((r) => {
@@ -3983,7 +4536,7 @@ function Dashboard() {
     if (!file) return;
     if (!hydratedRef.current) {
       // 還沒讀到雲端就匯入：伺服器快照一到會把匯入內容整份蓋掉，而且完全沒寫出去
-      window.alert("尚未取得雲端資料（離線或連線中），請連上後再匯入備份。");
+      window.alert("還沒連上雲端，請連上後再匯入備份。");
       return;
     }
     const reader = new FileReader();
@@ -3998,8 +4551,8 @@ function Dashboard() {
               parsed.exportedAt
                 ? new Date(parsed.exportedAt).toLocaleString("zh-TW")
                 : "未知"
-            }\n\n注意：自動餵數只回補近 14 天——備份較舊時，` +
-              `更早期間的網店/POS/廣告費將以備份內容為準，不會自動修復。`
+            }\n\n注意：自動更新只會更正近 14 天。備份比較舊的話，` +
+              `更早的網店、POS、廣告費會變回備份裡的數字，不會自動改回來。`
           )
         )
           return;
@@ -4012,8 +4565,8 @@ function Dashboard() {
         // 匯入的每個有資料的月份都登記成未上雲：整份 setDoc 在離線時會一直排隊，
         // 這時關頁若清單是空的，重開後匯入內容會被雲端舊資料無聲蓋掉
         Object.entries(importedYears).forEach(([y, months]) =>
-          Object.entries(months || {}).forEach(([m, mv]) => {
-            if (monthHasData(mv)) dirtyMonthsRef.current.add(`${y}::${m}`);
+          Object.keys(months || {}).forEach((m) => {
+            if (shouldStoreMonth(importedYears, y, m)) dirtyMonthsRef.current.add(`${y}::${m}`);
           })
         );
         setAllYears(importedYears);
@@ -4036,6 +4589,11 @@ function Dashboard() {
 
   const retrySync = () => {
     setSyncState("idle");
+    // 還沒登入成功過：要先登入，光重讀雲端會被擋回來
+    if (!authReady) {
+      signInRef.current?.();
+      return;
+    }
     setAuthReady(false);
     setTimeout(() => setAuthReady(true), 100);
   };
@@ -4056,6 +4614,14 @@ function Dashboard() {
     setTimeout(() => window.scrollTo({ top: 0, behavior: "smooth" }), 50);
   };
 
+  const showAllDaysFor = (from, to) => {
+    if (search) setSearch("");
+    if (from < effRangeStart || to > effRangeEnd) {
+      setRangeStart(1);
+      setRangeEnd(31);
+    }
+  };
+
   const jumpToYesterday = () => {
     const t = new Date();
     const y = new Date(t.getFullYear(), t.getMonth(), t.getDate() - 1);
@@ -4064,6 +4630,8 @@ function Dashboard() {
     setActiveYear(fy);
     setActiveMonth(`${y.getMonth() + 1}月`);
     const day = y.getDate();
+    // 正在搜尋、或選的日期區間不含昨天時，那一列不在表格裡，按了會像沒反應
+    showAllDaysFor(day, day);
     setTimeout(() => {
       const el = tableRef.current?.querySelector(
         `tbody .cell-input[data-day="${day}"][data-ch="web"]`
@@ -4160,11 +4728,7 @@ function Dashboard() {
           content={
             <TooltipCard
               runningMonth={runningMonthTab}
-              runningYoY={runningTrendCompare?.yoy ?? null}
-              runningLastYear={
-                runningTrendCompare?.lastYearSamePeriod ?? null
-              }
-              runningDays={runningElapsed}
+              compare={trendCompare}
             />
           }
           cursor={{ fill: tc.goldGlow }}
@@ -4278,9 +4842,29 @@ function Dashboard() {
     else e.target.blur();
   };
   // 打到自動通路才出現的提醒。放在輸入格「下面」：放上面會把正在打的格子往下推
-  const phoneAutoNotice = autoEditNotice && (
+  const autoEditText =
+    autoEditNotice === "old"
+      ? `這個數字太早了，每天早上的自動更新不會改到它，會照你打的存下來。打錯的話按「復原」${isPhone ? "" : "或 Ctrl+Z"}。`
+      : "網店、POS、蝦皮、Google、Meta 每天早上 07:30 會用系統的數字蓋過，手動改的隔天會被換掉；MOMO 和其他通路以你打的為準。";
+  // 手機的提醒跟著打開的那一天走：之後又改了別格，就不再顯示「太早了」那則（退的會是別格）
+  const noticeUndoable =
+    canUndo &&
+    undoStackRef.current[undoStackRef.current.length - 1] === autoEditUndoRef.current;
+  const phoneAutoNotice = autoEditNotice && (autoEditNotice !== "old" || noticeUndoable) && (
     <div className="ph-warn" role="status">
-      <p>網店、POS、蝦皮每天早上 07:30 會用系統的數字蓋過；其他通路以你打的為準。</p>
+      <p>{autoEditText}</p>
+      {autoEditNotice === "old" && (
+        <button
+          type="button"
+          className="ph-btn"
+          onClick={() => {
+            handleUndo();
+            setAutoEditNoticeState(null);
+          }}
+        >
+          復原
+        </button>
+      )}
       <button type="button" className="ph-btn" onClick={() => setAutoEditNotice(false)}>知道了</button>
     </div>
   );
@@ -4354,7 +4938,7 @@ function Dashboard() {
         </div>
         {_today.getDate() <= 3 && running && (
           <section className="ph-card ph-hint" data-zone="最上面">
-            <p>{activeMonth}剛開始，要看上個月收官嗎？</p>
+            <p>{activeMonth}剛開始，要看上個月的結果嗎？</p>
             <button type="button" className="ph-btn" onClick={jumpToPrevMonth}>看上個月</button>
           </section>
         )}
@@ -4366,15 +4950,13 @@ function Dashboard() {
               {activeMonth}營收
               <small>
                 {running
-                  ? todayHasData
-                    ? "含今天"
-                    : "到昨天"
+                  ? runningUpTo
                   : past
-                  ? "整個月"
+                  ? pastUpTo
                   : "還沒開始"}
               </small>
             </h2>
-            {currentRevenue > 0 && (
+            {currentRevenue > 0 && monthYoyBase > 0 && (
               <span className={`ph-pill ${yoy < -20 ? "bad" : "good"}`}>
                 {yoy < -20 ? "⚠ 需注意" : "✓ 正常"}
               </span>
@@ -4391,8 +4973,8 @@ function Dashboard() {
                 ? "每天早上 07:30 自動寫入昨天的數字"
                 : "這個月還沒開始"
               : monthYoyBase
-              ? <>比去年{running ? "同期" : "同月"} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b></>
-              : "去年沒有資料可以比"}
+              ? <>比去年{yoyWord} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b></>
+              : noCompareText(currentChart.lastYear)}
           </p>
           {!waiting && currentTarget > 0 && (
             <>
@@ -4437,14 +5019,12 @@ function Dashboard() {
           <div className="ph-head">
             <h2>年度累計<small>{activeYear} 年 4 月起</small></h2>
             {ytd > 0 && (
-              <span className={`ph-pill ${paceRate >= 100 ? "good" : paceRate >= 90 ? "" : "bad"}`}>
-                {paceRate >= 100 ? "超前" : paceRate >= 90 ? "貼線" : "落後"}
-              </span>
+              <span className={`ph-pill ${paceState.ph}`}>{paceState.text}</span>
             )}
           </div>
           <div className="ph-mid">{waiting ? (syncState === "error" ? "—" : "讀取中…") : money(ytd)}</div>
           <p className="ph-yoy">
-            {waiting ? (syncState === "error" ? "連不上雲端" : "正在抓雲端的數字") : ytdLastYear > 0 ? <>比去年同期 <b className={ytdYoY >= 0 ? "up" : "down"}>{phonePct(ytdYoY)}</b></> : "去年沒有資料可以比"}
+            {waiting ? (syncState === "error" ? "連不上雲端" : "正在抓雲端的數字") : ytd === 0 ? "還沒有數字" : ytdLastYear > 0 ? <>比去年同期 <b className={ytdYoY >= 0 ? "up" : "down"}>{phonePct(ytdYoY)}</b></> : noCompareText(fullLastYear)}
           </p>
           {!waiting && (
             <>
@@ -4525,7 +5105,7 @@ function Dashboard() {
                             data-undo="1"
                             value={displayCell(row[k], cid)}
                             aria-label={`${row.day}日 ${labelOf(k)} 營收`}
-                            onChange={(e) => setRowValue(row.day, k, e.target.value)}
+                            onChange={typeCell(cid, (v) => setRowValue(row.day, k, v))}
                             onFocus={(e) => handleCellFocus(e, cid)}
                             onBlur={handleCellBlur}
                             onKeyDown={phoneNextInput}
@@ -4618,13 +5198,11 @@ function Dashboard() {
               </div>
               {rangeIncomplete && (
                 <p className="ph-note">
-                  {lastDataDay > 0
-                    ? `⚠ 資料只到 ${lastDataDay} 日，還有 ${rangeMissingDays} 天沒發生，下面的百分比會偏低。`
-                    : "⚠ 本月資料還沒進來。"}
+                  {`⚠ ${rangeNote}${rangeYoY === null && rangeMoM === null ? "" : "，下面的百分比會偏低"}。`}
                 </p>
               )}
               {phoneLine(`${effRangeStart}–${effRangeEnd} 日合計`, money(rangeTotals.total))}
-              {phoneLine("比去年同期", rangeYoY === null ? "—" : phonePct(rangeYoY), `去年 ${money(rangeStats.lastYear)}`, rangeYoY === null ? "" : rangeYoY >= 0 ? "up" : "down")}
+              {phoneLine("比去年同期", rangeYoY === null ? "—" : phonePct(rangeYoY), rangeStats.lastYear === null ? "去年沒有每日資料" : `去年 ${money(rangeStats.lastYear)}`, rangeYoY === null ? "" : rangeYoY >= 0 ? "up" : "down")}
               {phoneLine(`比${rangeStats.prevMonthTab}同一段`, rangeMoM === null ? "—" : phonePct(rangeMoM), `${rangeStats.prevMonthTab} ${money(rangeStats.prevMonth)}`, rangeMoM === null ? "" : rangeMoM >= 0 ? "up" : "down")}
               {phoneLine("平日平均", dayTypeStats.wdDays ? money(dayTypeStats.avgWeekday) : "—", `${dayTypeStats.wdDays} 天`)}
               {phoneLine(
@@ -4644,13 +5222,13 @@ function Dashboard() {
           `${money(roasStats.totalSpend)}${roasStats.adPct === null ? "" : `，佔營收 ${roasStats.adPct.toFixed(1)}%`}`,
           () => (
             <>
-              {phoneLine("整體 MER", roasFmt(roasStats.mer), "總營收 ÷ 總廣告費，算到昨天")}
+              {phoneLine("整體 MER", roasFmt(roasStats.mer), `總營收 ÷ 總廣告費${ratioUpTo ? `，${ratioUpTo}` : ""}`)}
               {phoneLine("網店 ROAS", roasFmt(roasStats.web), `基準 ${ROAS_BENCHMARKS.web}x`, roasStats.web === null ? "" : roasStats.web >= ROAS_BENCHMARKS.web ? "up" : "down")}
               {phoneLine("蝦皮 ROAS", roasFmt(roasStats.shopee), `基準 ${ROAS_BENCHMARKS.shopee}x`, roasStats.shopee === null ? "" : roasStats.shopee >= ROAS_BENCHMARKS.shopee ? "up" : "down")}
               {Object.entries(roasStats.channelRoas)
                 .filter(([k]) => k !== "web" && k !== "shopee")
-                .map(([k, v]) => phoneLine(`${labelOf(k)} ROAS`, roasFmt(v)))}
-              {roasStats.unattributed > 0 && phoneLine("未歸因廣告費", money(roasStats.unattributed), "還沒算進任何通路", "down")}
+                .map(([k, v]) => phoneLine(`${labelOf(k)} ROAS`, roasFmt(v), v > 0 ? "廣告費手動填，沒更新會偏高" : "有花廣告費，這個月還沒有營收"))}
+              {roasStats.unattributed > 0 && phoneLine("還沒歸類的廣告費", money(roasStats.unattributed), "還沒算進任何通路", "down")}
               <h3>各平台花費</h3>
               <div className="ph-form">
                 {adSpendEntries.map(([key, value]) => (
@@ -4663,7 +5241,8 @@ function Dashboard() {
                       data-undo="1"
                       value={displayCell(value, `adc-${key}`)}
                       aria-label={`${labelOf(key)} 廣告費用`}
-                      onChange={(e) => setAdSpendValue(key, e.target.value)}
+                      onChange={typeCell(`adc-${key}`, (v) => setAdSpendValue(key, v))}
+                      onPaste={pasteOne((v) => setAdSpendValue(key, v))}
                       onFocus={(e) => handleCellFocus(e, `adc-${key}`)}
                       onBlur={handleCellBlur}
                       onKeyDown={phoneNextInput}
@@ -4696,11 +5275,13 @@ function Dashboard() {
                         inputMode="numeric"
                         enterKeyHint="next"
                         data-undo="1"
-                        value={o.inputValue}
+                        value={cellDraft?.id === `ord-${o.key}` ? cellDraft.text : o.inputValue}
                         placeholder={o.estimate > 0 ? `約${o.estimate}` : "0"}
                         aria-label={`${labelOf(o.key)} 訂單數`}
                         onFocus={() => { editSessionRef.current += 1; }}
-                        onChange={(e) => setOrderOverride(o.key, e.target.value)}
+                        onBlur={handleCellBlur}
+                        onChange={typeCell(`ord-${o.key}`, (v) => setOrderOverride(o.key, v))}
+                        onPaste={pasteOne((v) => setOrderOverride(o.key, v))}
                         onKeyDown={phoneNextInput}
                       />
                       <b>{aov ? `$${num(aov)}` : "—"}</b>
@@ -4717,12 +5298,12 @@ function Dashboard() {
         {phoneFold(
           "goal",
           "年度目標與 LINE 摘要",
-          projectedAnnual > 0 ? `預估全年 ${money(projectedAnnual)}` : "還沒有營收資料",
+          projectedAnnual > 0 ? `${yearDone ? "全年" : "預估全年"} ${money(projectedAnnual)}` : ytd > 0 ? `目標 ${money(annualTarget)}` : "還沒有營收資料",
           () => (
             <>
-              {phoneLine("年度目標", money(annualTarget), "去年同期 ×（1＋成長率）")}
-              {phoneLine(gapToAnnual <= 0 ? "已超過目標" : "離目標還差", money(Math.abs(gapToAnnual)), null, gapToAnnual <= 0 ? "up" : "")}
-              {remainingCapacity > 0 &&
+              {phoneLine("年度目標", money(annualTarget), prevYearOpen ? "前一年度還沒過完，還會變" : "去年同期 ×（1＋成長率）")}
+              {annualTarget > 0 && phoneLine(gapToAnnual <= 0 ? "已超過目標" : "離目標還差", money(Math.abs(gapToAnnual)), null, gapToAnnual <= 0 ? "up" : "")}
+              {annualTarget > 0 && remainingCapacity > 0 &&
                 phoneLine(
                   lastFiscalMonth ? "每天要做" : "每個月要做",
                   money(lastFiscalMonth ? needDailyAnnual : needMonthly),
@@ -4730,12 +5311,14 @@ function Dashboard() {
                 )}
               {annualTarget > 0 && ytd > 0 &&
                 phoneLine(
-                  "預估全年",
-                  money(projectedAnnual),
-                  projectedAnnual >= annualTarget
+                  yearDone ? "全年" : "預估全年",
+                  projectionReady ? money(projectedAnnual) : "—",
+                  !projectionReady
+                    ? `滿 ${MONTH_PROJECTION_MIN_DAYS} 天後才會預估`
+                    : projectedAnnual >= annualTarget
                     ? `比目標多 ${money(projectedAnnual - annualTarget)}`
                     : `比目標少 ${money(annualTarget - projectedAnnual)}`,
-                  projectedAnnual >= annualTarget ? "up" : "down"
+                  !projectionReady ? "" : projectedAnnual >= annualTarget ? "up" : "down"
                 )}
               <label className="ph-line ph-rate">
                 <span>目標成長率</span>
@@ -5141,6 +5724,7 @@ function Dashboard() {
         }
         .exec-pill.good { background: var(--green-dim); border-color: rgba(125,189,150,0.3); color: var(--green); }
         .exec-pill.warn { background: rgba(217,179,106,0.12); border-color: rgba(217,179,106,0.3); color: #D9B36A; }
+        .exec-pill.bad { background: var(--red-dim); border-color: var(--red-dim); color: var(--red); }
         .exec-pill.neutral { background: var(--bg-surface); border-color: var(--border); color: var(--text-dim); }
         .exec-hero-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: calc(8 * var(--u)); margin-top: calc(10 * var(--u)); }
         .exec-mini-stat {
@@ -5283,7 +5867,11 @@ function Dashboard() {
         .rank-name { font-weight: 700; font-size: max(12px, calc(18 * var(--t))); }
         .rank-right { text-align: right; }
         .rank-right .v1 { font-family: 'DM Mono', 'Noto Sans TC', monospace; font-weight: 800; color: var(--text-primary); font-size: max(12px, calc(20 * var(--t))); }
-        .rank-right .v2 { font-family: 'DM Mono', 'Noto Sans TC', monospace; font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); }
+        .rank-right .v2 { font-family: 'DM Mono', 'Noto Sans TC', monospace; font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); white-space: nowrap; }
+        .rank-yoy { margin-left: calc(10 * var(--u)); }
+        .rank-yoy b { font-weight: 700; }
+        .rank-yoy .up { color: var(--green); }
+        .rank-yoy .down { color: var(--red); }
 
         /* ── ROAS Strip ── */
         .roas-strip {
@@ -5313,6 +5901,7 @@ function Dashboard() {
           letter-spacing: -0.02em;
           overflow-wrap: anywhere;
         }
+        .stat-note, .summary-note, .roas-note { white-space: pre-line; }
         .roas-note {
           margin-top: 3px;
           font-size: max(12px, calc(14 * var(--t)));
@@ -5555,7 +6144,8 @@ function Dashboard() {
           border: 1px solid var(--border);
           background: var(--bg-deep);
         }
-        .table-scroll { max-height: calc(820 * var(--u)); overflow: auto; }
+        /* Enter／Tab 移到的格子要整格看得到：上面留表頭、下面留總計列、左邊留日期欄 */
+        .table-scroll { max-height: calc(820 * var(--u)); overflow: auto; scroll-padding: calc(60 * var(--u)) 0 calc(96 * var(--u)) calc(150 * var(--u)); }
         .table-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
         .table-scroll::-webkit-scrollbar-track { background: var(--bg-deep); }
         .table-scroll::-webkit-scrollbar-thumb { background: var(--border-bright); border-radius: 999px; }
@@ -6137,6 +6727,11 @@ function Dashboard() {
           /* 存不進雲端時的「重試」要好按 */
           .container .sync-badge .sync-retry { min-height: 30px; padding-left: 10px; padding-right: 10px; }
         }
+        /* 直立螢幕很高，不必怕第一眼看不到月份字：圖補滿整格，左下角不留一塊空白。
+           contain＝圖的高度跟著格子走，不會反過來把格子撐高（換到內容比較少的月份才縮得回來） */
+        @media (min-width: 1100px) and (max-width: 1719px) and (min-height: 1300px) {
+          .trend-chart-box { max-height: none !important; contain: size; }
+        }
 
         /* ── 手機（≤600px）── 老闆 2026-09-04 指定：「手機不需要的可以省略、
            電腦版不動、只是要更方便觀看」。手機是「看」的場景（輸入都在桌機做，
@@ -6457,13 +7052,13 @@ function Dashboard() {
             <div className="month-start-hint">
               <span>
                 {_today.getDate() === 1
-                  ? `${activeMonth}剛開始，第一天的數據明早 07:30 自動餵數後入帳——先回顧上個月的收官？`
+                  ? `${activeMonth}剛開始，第一天的數字明天早上 07:30 會進來。要先看上個月的結果嗎？`
                   : currentRevenue === 0
-                  ? `${activeMonth} 第一天的數據每天早上 07:30 入帳；過了 07:30 仍是空的就看右上餵數徽章。上月收官在這 →`
-                  : `${activeMonth}才開始幾天——月初回報用上月收官數字 →`}
+                  ? `${activeMonth}第一天的數字早上 07:30 會進來；過了 07:30 還是空的，看右上角寫數字到哪一天。`
+                  : `${activeMonth}才開始幾天，要看上個月整個月的結果按這裡。`}
               </span>
               <button type="button" className="btn-add" onClick={jumpToPrevMonth}>
-                回看上月收官
+                看上個月
               </button>
             </div>
           )}
@@ -6476,8 +7071,10 @@ function Dashboard() {
               value={money(ytd)}
               delta={
                 ytd > 0
-                  ? `比去年同期 ${ytdYoY >= 0 ? "+" : ""}${ytdYoY.toFixed(1)}%`
-                  : "尚無累計資料"
+                  ? ytdLastYear > 0
+                    ? `比去年同期 ${ytdYoY >= 0 ? "+" : ""}${ytdYoY.toFixed(1)}%`
+                    : noCompareText(fullLastYear)
+                  : "還沒有資料"
               }
               tone={ytdYoY > 0 ? "green" : ytdYoY < 0 ? "red" : "gray"}
               icon={DollarSign}
@@ -6488,18 +7085,20 @@ function Dashboard() {
               title={`${activeMonth} 當月營收`}
               helper={
                 _isRunningMonth(activeMonth)
-                  ? todayHasData ? "含今天" : "到昨天"
+                  ? runningUpTo
                   : paceInfo.status === "past"
-                  ? "整月收官"
-                  : "尚未開始"
+                  ? pastUpTo
+                  : "還沒開始"
               }
               value={money(currentRevenue)}
               delta={
                 currentRevenue > 0
-                  ? `比去年${_isRunningMonth(activeMonth) ? "同期" : "同月"} ${
-                      yoy >= 0 ? "+" : ""
-                    }${yoy.toFixed(1)}%`
-                  : "等待自動餵數"
+                  ? monthYoyBase > 0
+                    ? `比去年${yoyWord} ${
+                        yoy >= 0 ? "+" : ""
+                      }${yoy.toFixed(1)}%`
+                    : noCompareText(currentChart.lastYear)
+                  : noRevenueText
               }
               tone={yoy > 0 ? "green" : yoy < 0 ? "red" : "gray"}
               icon={TrendingUp}
@@ -6508,12 +7107,12 @@ function Dashboard() {
             />
             <KPICard
               title="年度目標達成率"
-              helper={`目標 ${money(annualTarget)}`}
+              helper={`目標 ${money(annualTarget)}${prevYearOpen ? "（還會變）" : ""}`}
               value={`${annualRate.toFixed(1)}%`}
               delta={
                 currentRevenue > 0
                   ? `本月達成 ${achieveRate.toFixed(1)}%`
-                  : "本月等待餵數"
+                  : noRevenueText
               }
               tone="gray"
               icon={Target}
@@ -6587,7 +7186,7 @@ function Dashboard() {
                     </div>
                     <div className="stat-value">
                       {!paceInfo.hasTarget
-                        ? "無目標基準"
+                        ? "沒有目標"
                         : paceInfo.status === "current"
                         ? paceInfo.needDaily <= 0
                           ? "✓ 已達標"
@@ -6595,18 +7194,20 @@ function Dashboard() {
                         : paceInfo.status === "past"
                         ? achieveRate >= 100
                           ? "✓ 已達標"
+                          : pastGapText
+                          ? "還沒齊"
                           : "未達標"
-                        : "未開始"}
+                        : "還沒開始"}
                     </div>
                     <div className="stat-note">
                       {!paceInfo.hasTarget
-                        ? "去年同月無資料，無法推算目標"
+                        ? noTargetText
                         : paceInfo.status === "current"
                         ? paceInfo.needDaily <= 0
-                          ? `已超越月目標 · 剩 ${paceInfo.remaining} 天`
-                          : `剩 ${paceInfo.remaining} 天需日均${
-                              currentDailyAvg ? `（目前日均 ${money(currentDailyAvg)}）` : ""
-                            } · 時間 ${paceInfo.timePct.toFixed(0)}% vs 達成 ${achieveRate.toFixed(0)}%`
+                          ? `已經超過月目標，還剩 ${paceInfo.remaining} 天`
+                          : `每天要做，剩 ${paceInfo.remaining} 天${
+                              currentDailyAvg ? `\n目前每天 ${money(currentDailyAvg)}` : ""
+                            }\n時間過 ${paceInfo.timePct.toFixed(0)}%，達成 ${achieveRate.toFixed(0)}%`
                         : paceInfo.status === "past"
                         ? `當月達成 ${achieveRate.toFixed(1)}%`
                         : `月目標 ${money(currentTarget)}`}
@@ -6617,17 +7218,26 @@ function Dashboard() {
                       <Target size={14} />
                       本月風險
                     </div>
-                    <div className="stat-value">
-                      {currentRevenue === 0
-                        ? "待餵數"
+                    <div
+                      className="stat-value"
+                      style={
+                        currentRevenue > 0 && monthYoyBase > 0 && yoy < -20
+                          ? { color: "var(--red)" }
+                          : {}
+                      }
+                    >
+                      {currentRevenue === 0 || !monthYoyBase
+                        ? "—"
                         : yoy < -20
                         ? "⚠ 需注意"
                         : "✓ 正常"}
                     </div>
                     <div className="stat-note">
                       {currentRevenue === 0
-                        ? "尚無本月資料"
-                        : `比去年${_isRunningMonth(activeMonth) ? "同期" : "同月"} ${
+                        ? noRevenueText
+                        : !monthYoyBase
+                        ? noCompareText(currentChart.lastYear)
+                        : `比去年${yoyWord} ${
                             yoy >= 0 ? "+" : ""
                           }${yoy.toFixed(1)}%`}
                     </div>
@@ -6638,7 +7248,7 @@ function Dashboard() {
                     <div className="stat-soft accent-blue">
                       <div className="stat-label">
                         <Target size={14} />
-                        本月預估落點
+                        月底預估
                       </div>
                       <div
                         className="stat-value"
@@ -6651,7 +7261,7 @@ function Dashboard() {
                         {money(monthProjection)}
                       </div>
                       <div className="stat-note">
-                        {`~${((monthProjection / currentTarget) * 100).toFixed(0)}% · 依去年同日佔比推算`}
+                        {`目標的 ${((monthProjection / currentTarget) * 100).toFixed(0)}% · 照去年同月推算`}
                       </div>
                     </div>
                   ) : (
@@ -6662,8 +7272,8 @@ function Dashboard() {
                       </div>
                       <div className="stat-value">{achieveRate.toFixed(1)}%</div>
                       <div className="stat-note">
-                        {_isRunningMonth(activeMonth) && runningElapsed > 0 && runningElapsed < MONTH_PROJECTION_MIN_DAYS
-                          ? `本月達成率 · 預估落點滿 ${MONTH_PROJECTION_MIN_DAYS} 天後提供`
+                        {_isRunningMonth(activeMonth) && runningElapsed > 0 && runningCoreDays < MONTH_PROJECTION_MIN_DAYS
+                          ? `本月達成率；滿 ${MONTH_PROJECTION_MIN_DAYS} 天後這格改顯示月底預估`
                           : "本月達成率"}
                       </div>
                     </div>
@@ -6675,14 +7285,16 @@ function Dashboard() {
                     </div>
                     <div
                       className="stat-value"
-                      style={gapToTarget >= 0 ? { color: "var(--green)" } : {}}
+                      style={paceInfo.hasTarget && gapToTarget >= 0 ? { color: "var(--green)" } : {}}
                     >
-                      {money(gapToTarget)}
+                      {paceInfo.hasTarget ? money(gapToTarget) : "—"}
                     </div>
                     <div className="stat-note">
-                      {currentRevenue >= currentTarget
-                        ? "已超過目標"
-                        : "距目標尚有差距"}
+                      {!paceInfo.hasTarget
+                        ? noTargetText
+                        : currentRevenue >= currentTarget
+                        ? "已經超過目標"
+                        : "離目標還差的金額"}
                     </div>
                   </div>
                 </div>
@@ -6705,23 +7317,9 @@ function Dashboard() {
                       </div>
                     </div>
                     <div
-                      className={`exec-pill ${
-                        ytd === 0
-                          ? "neutral"
-                          : paceRate >= 100
-                          ? "good"
-                          : paceRate >= 90
-                          ? "warn"
-                          : "neutral"
-                      }`}
+                      className={`exec-pill ${paceState.pill}`}
                     >
-                      {ytd === 0
-                        ? "還沒有資料"
-                        : paceRate >= 100
-                        ? "超前"
-                        : paceRate >= 90
-                        ? "貼線"
-                        : "落後"}
+                      {paceState.text}
                     </div>
                   </div>
                   <div className="exec-hero-grid">
@@ -6736,7 +7334,7 @@ function Dashboard() {
                       <div className="exec-mini-value">{money(ytd)}</div>
                     </div>
                     <div className="exec-mini-stat">
-                      <div className="exec-mini-label">距目標尚需</div>
+                      <div className="exec-mini-label">{gapToAnnual <= 0 && annualTarget > 0 ? "超過目標" : "離目標還差"}</div>
                       <div
                         className="exec-mini-value"
                         style={
@@ -6744,24 +7342,25 @@ function Dashboard() {
                         }
                       >
                         {gapToAnnual <= 0
-                          ? `已超標 ${money(-gapToAnnual)}`
+                          ? money(-gapToAnnual)
                           : money(gapToAnnual)}
                       </div>
                     </div>
                     <div className="exec-mini-stat">
-                      <div className="exec-mini-label">預估全年</div>
+                      <div className="exec-mini-label">{yearDone ? "全年" : "預估全年"}</div>
                       <div
                         className="exec-mini-value"
                         style={{
-                          color:
-                            projectedAnnual >= annualTarget && ytd > 0
+                          color: !projectionReady
+                            ? undefined
+                            : projectedAnnual >= annualTarget && ytd > 0
                               ? "var(--green)"
                               : ytd > 0
                               ? "var(--red)"
                               : undefined,
                         }}
                       >
-                        {money(projectedAnnual)}
+                        {projectedAnnual > 0 ? money(projectedAnnual) : "—"}
                       </div>
                     </div>
                   </div>
@@ -6813,7 +7412,7 @@ function Dashboard() {
                       </span>
                     </div>
                     <div className="summary-note">
-                      目標 ＝ 去年同期 ×（1 ＋ 成長率）
+                      目標 ＝ 去年同期 ×（1 ＋ 成長率）{prevYearOpen ? "。前一年度還沒過完，目標還會變" : ""}
                     </div>
                   </div>
                   <div className="summary-box light">
@@ -6829,26 +7428,32 @@ function Dashboard() {
                         ? money(lastFiscalMonth ? needDailyAnnual : needMonthly)
                         : runningMonthTab
                         ? "最後一天"
-                        : "全年已齊"}
+                        : yearDone
+                        ? "全年結束"
+                        : "還沒齊"}
                     </div>
                     <div className="summary-note">
                       {remainingCapacity > 0
                         ? lastFiscalMonth
-                          ? `年度最後一個月：剩 ${runningRemainDays} 天需日均（達年度目標）`
-                          : `剩 ${remainLabel}需月均 · 月均（進度折算）${money(
-                              avgMonthly
-                            )}`
+                          ? `每天要做，剩 ${runningRemainDays} 天`
+                          : `每月要做，剩 ${remainShort}${
+                              avgMonthly > 0 ? `\n目前每月 ${money(avgMonthly)}` : ""
+                            }`
                         : runningMonthTab
-                        ? "年度最後一天，見本月配速"
-                        : "12 個月實績已完整"}
+                        ? "年度最後一天，看左邊的達標配速"
+                        : yearDone
+                        ? "12 個月都有數字了"
+                        : "最後幾天的數字還沒進來"}
                     </div>
                     {annualTarget > 0 && ytd > 0 && (
                       <div className="summary-note" style={{ marginTop: 2 }}>
-                        {projectedAnnual >= annualTarget
-                          ? `✓ 季節加權預估可達標（+${money(
+                        {!projectionReady
+                          ? `滿 ${MONTH_PROJECTION_MIN_DAYS} 天後才會預估全年`
+                          : projectedAnnual >= annualTarget
+                          ? `✓ ${yearDone ? "全年比目標多" : "預估全年多"} ${money(
                               projectedAnnual - annualTarget
-                            )}）`
-                          : `⚠ 季節加權預估差 ${money(
+                            )}`
+                          : `⚠ ${yearDone ? "全年比目標少" : "預估全年少"} ${money(
                               annualTarget - projectedAnnual
                             )}`}
                       </div>
@@ -6865,15 +7470,23 @@ function Dashboard() {
               <SectionHeader
                 icon={CalendarDays}
                 title="營收結構"
-                desc={`${activeMonth}各通路做多少、佔幾成`}
+                desc={
+                  donutData.some((d) => channelYoY(d.key, d.value) !== undefined)
+                    ? `${activeMonth}各通路做多少、佔幾成、比去年${viewPeriod.whole ? "同月" : "同一段日子"}多或少`
+                    : `${activeMonth}各通路做多少、佔幾成${
+                        viewPeriod.running && currentRevenue > 0
+                          ? `；滿 ${MONTH_PROJECTION_MIN_DAYS} 天後會多一欄跟去年比`
+                          : ""
+                      }`
+                }
               />
               <div className="pie-layout">
                 <div className="pie-wrap">
                   {deferredDonutData.length === 0 ? (
                     <div className="pie-empty">
-                      本月尚無營收資料
+                      這個月還沒有營收
                       {/* 圓圈裡放不下一整句（原本「每天早／上」從中間斷行），完整說明在右邊那格 */}
-                      <span>每天早上 07:30<br />自動寫入昨日資料</span>
+                      {paceInfo.status === "current" && <span>每天早上 07:30<br />寫入昨天的數字</span>}
                     </div>
                   ) : (
                   <ResponsiveContainer width="100%" height="100%">
@@ -6907,7 +7520,11 @@ function Dashboard() {
                   {donutData.length === 0 && (
                     <div className="rank-empty">
                       {/* 整句寫成一個字串：JSX 換行會變成一個空白，原本畫面上是「自動餵數 每天早上」 */}
-                      {"本月還沒有任何通路營收——網店/POS/蝦皮與廣告費由自動餵數每天早上 07:30 寫入昨日資料（同時回刷近 14 天校正），這裡會即時排出通路占比。"}
+                      {paceInfo.status === "past"
+                        ? "這個月沒有營收資料。"
+                        : paceInfo.status === "future"
+                        ? "這個月還沒開始。"
+                        : "網店、POS、蝦皮和廣告費每天早上 07:30 會自動寫入昨天的數字，進來後這裡會排出各通路做多少、佔幾成。"}
                     </div>
                   )}
                   {donutData.map((item, i) => (
@@ -6936,6 +7553,27 @@ function Dashboard() {
                             ? ((item.value / currentRevenue) * 100).toFixed(1)
                             : "0.0"}
                           %
+                          {(() => {
+                            const y = channelYoY(item.key, item.value);
+                            if (y === undefined) return null;
+                            return (
+                              <span className="rank-yoy">
+                                {y === null ? (
+                                  "去年沒有"
+                                ) : y === "later" ? (
+                                  "去年這幾天沒有"
+                                ) : (
+                                  <>
+                                    比去年{" "}
+                                    <b className={y >= 0 ? "up" : "down"}>
+                                      {y > 0 ? "+" : ""}
+                                      {y}%
+                                    </b>
+                                  </>
+                                )}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>
@@ -6948,7 +7586,7 @@ function Dashboard() {
               <SectionHeader
                 icon={Zap}
                 title="行銷成本"
-                desc="ROAS 算法：網店算 Google＋Meta、蝦皮算蝦皮廣告、POS 不歸因"
+                desc="ROAS＝營收 ÷ 廣告費。網店算 Google＋Meta，蝦皮算蝦皮廣告，POS 不算"
                 right={
                   <div
                     style={{
@@ -6966,7 +7604,7 @@ function Dashboard() {
                 <div className="roas-box">
                   <div className="roas-label">整體 MER</div>
                   <div className="roas-value">{roasFmt(roasStats.mer)}</div>
-                  <div className="roas-note">總營收 ÷ 總廣告費（均計至昨日）</div>
+                  <div className="roas-note">{`總營收 ÷ 總廣告費${ratioUpTo ? `\n${ratioUpTo}` : ""}`}</div>
                 </div>
                 <div className="roas-box">
                   <div className="roas-label">網店 ROAS</div>
@@ -6983,10 +7621,10 @@ function Dashboard() {
                   </div>
                   <div
                     className="roas-note"
-                    title={`基準 ${ROAS_BENCHMARKS.web}x＝Google Ads 帳戶歷史基準（外部基準）`}
-                    aria-label={`網店 ROAS 基準 ${ROAS_BENCHMARKS.web} 倍，來源為 Google Ads 帳戶歷史基準`}
+                    title={`基準 ${ROAS_BENCHMARKS.web}x＝Google 廣告帳戶過去的平均水準`}
+                    aria-label={`網店 ROAS 基準 ${ROAS_BENCHMARKS.web} 倍，Google 廣告帳戶過去的平均水準`}
                   >
-                    網店 ÷ (Google+Meta) · 基準 {ROAS_BENCHMARKS.web}x（帳戶基準）
+                    {`÷ Google＋Meta\n基準 ${ROAS_BENCHMARKS.web}x`}
                   </div>
                 </div>
                 <div className="roas-box">
@@ -7004,10 +7642,10 @@ function Dashboard() {
                   </div>
                   <div
                     className="roas-note"
-                    title={`基準 ${ROAS_BENCHMARKS.shopee}x＝自家 2026 年 4–8 月蝦皮 ROAS 中位數（4.0／11.1／13.2／11.1／17.5，2026-08-27 設定）；達標＝贏過自己的常態，不是市場基準`}
-                    aria-label={`蝦皮 ROAS 基準 ${ROAS_BENCHMARKS.shopee} 倍，來源為自家 2026 年 4 到 8 月中位數`}
+                    title={`基準 ${ROAS_BENCHMARKS.shopee}x＝我們自己 2026 年 4–8 月的平常水準（各月 4.0／11.1／13.2／11.1／17.5，取中間值）；綠色＝比平常好`}
+                    aria-label={`蝦皮 ROAS 基準 ${ROAS_BENCHMARKS.shopee} 倍，我們自己 2026 年 4 到 8 月的中間值`}
                   >
-                    蝦皮營收 ÷ 蝦皮廣告 · 基準 {ROAS_BENCHMARKS.shopee}x（自家中位）
+                    {`÷ 蝦皮廣告費\n基準 ${ROAS_BENCHMARKS.shopee}x`}
                   </div>
                 </div>
                 <div className="roas-box">
@@ -7024,7 +7662,7 @@ function Dashboard() {
                       : roasStats.adPct.toFixed(1) + "%"}
                   </div>
                   <div className="roas-note">
-                    常態 ≤{AD_PCT_NORM}% · POS 不歸因
+                    平常 {AD_PCT_NORM}% 以內
                   </div>
                 </div>
                 {Object.entries(roasStats.channelRoas)
@@ -7033,14 +7671,17 @@ function Dashboard() {
                     <div key={rev} className="roas-box">
                       <div className="roas-label">{labelOf(rev)} ROAS</div>
                       <div className="roas-value">{roasFmt(v)}</div>
-                      <div className="roas-note">
-                        {labelOf(rev)}營收 ÷ {labelOf(rev)}廣告
+                      <div
+                        className="roas-note"
+                        title="這個廣告費要自己打；沒更新到昨天的話，倍數會偏高"
+                      >
+                        {v > 0 ? "廣告費手動填\n沒更新會偏高" : "有花廣告費\n這個月還沒有營收"}
                       </div>
                     </div>
                   ))}
                 {roasStats.unattributed > 0 && (
                   <div className="roas-box">
-                    <div className="roas-label">未歸因廣告費</div>
+                    <div className="roas-label">還沒歸類的廣告費</div>
                     <div className="roas-value bad">
                       {money(roasStats.unattributed)}
                     </div>
@@ -7066,7 +7707,7 @@ function Dashboard() {
                               {AUTO_AD_KEYS.includes(key) && (
                                 <span
                                   className="auto-chip"
-                                  title="由自動餵數維護（月累計至昨日）"
+                                  title="每天早上 07:30 自動更新，從 1 號累計到昨天"
                                 >
                                   自動
                                 </span>
@@ -7082,14 +7723,14 @@ function Dashboard() {
                                 const target =
                                   AD_ATTRIBUTION[key] ||
                                   (currentChannels.includes(key) ? key : null);
-                                if (!target) return " · 未歸因";
+                                if (!target) return " · 還沒歸類";
                                 if (target === key) {
                                   const v = roasStats.channelRoas[key];
                                   return v != null
                                     ? ` · ROAS ${v.toFixed(1)}x`
                                     : "";
                                 }
-                                return ` · 歸因→${labelOf(target)}`;
+                                return ` · 算在${labelOf(target)}`;
                               })()}
                             </div>
                           </div>
@@ -7102,9 +7743,8 @@ function Dashboard() {
                               style={{ width: "calc(124 * var(--u))", textAlign: "right" }}
                               value={displayCell(value, `adc-${key}`)}
                               aria-label={`${labelOf(key)} 廣告費用`}
-                              onChange={(e) =>
-                                setAdSpendValue(key, e.target.value)
-                              }
+                              onChange={typeCell(`adc-${key}`, (v) => setAdSpendValue(key, v))}
+                              onPaste={pasteOne((v) => setAdSpendValue(key, v))}
                               onFocus={(e) => handleCellFocus(e, `adc-${key}`)}
                               onBlur={handleCellBlur}
                             />
@@ -7255,7 +7895,7 @@ function Dashboard() {
                           {AUTO_AD_KEYS.includes(key) && (
                             <span
                               className="auto-chip"
-                              title="由自動餵數維護（月累計至昨日）"
+                              title="每天早上 07:30 自動更新，從 1 號累計到昨天"
                             >
                               自動
                             </span>
@@ -7270,9 +7910,8 @@ function Dashboard() {
                             style={{ flex: 1, textAlign: "right" }}
                             value={displayCell(value, `ads-${key}`)}
                             aria-label={`${labelOf(key)} 廣告費用`}
-                            onChange={(e) =>
-                              setAdSpendValue(key, e.target.value)
-                            }
+                            onChange={typeCell(`ads-${key}`, (v) => setAdSpendValue(key, v))}
+                            onPaste={pasteOne((v) => setAdSpendValue(key, v))}
                             onFocus={(e) => handleCellFocus(e, `ads-${key}`)}
                             onBlur={handleCellBlur}
                           />
@@ -7349,7 +7988,7 @@ function Dashboard() {
                             {(o.key === "web" || o.key === "pos") && (
                               <span
                                 className="auto-chip"
-                                title="單數由自動餵數維護（月累計至昨日）"
+                                title="單數每天早上 07:30 自動更新，從 1 號累計到昨天"
                               >
                                 自動
                               </span>
@@ -7357,7 +7996,7 @@ function Dashboard() {
                             {o.key === "shopee" && (
                               <span
                                 className="auto-chip"
-                                title="單數由自動餵數維護（蝦皮 Open API）"
+                                title="單數每天早上 07:30 自動更新，從 1 號累計到昨天"
                               >
                                 自動
                               </span>
@@ -7368,7 +8007,7 @@ function Dashboard() {
                               type="text"
                               inputMode="numeric"
                               data-undo="1"
-                              value={o.inputValue}
+                              value={cellDraft?.id === `ord-${o.key}` ? cellDraft.text : o.inputValue}
                               placeholder={
                                 o.estimate > 0 ? `≈${o.estimate}` : "0"
                               }
@@ -7376,9 +8015,9 @@ function Dashboard() {
                               onFocus={() => {
                                 editSessionRef.current += 1;
                               }}
-                              onChange={(e) =>
-                                setOrderOverride(o.key, e.target.value)
-                              }
+                              onBlur={handleCellBlur}
+                              onChange={typeCell(`ord-${o.key}`, (v) => setOrderOverride(o.key, v))}
+                              onPaste={pasteOne((v) => setOrderOverride(o.key, v))}
                               className="input"
                               style={{ textAlign: "center" }}
                             />
@@ -7389,10 +8028,10 @@ function Dashboard() {
                                 aov
                                   ? undefined
                                   : !o.hasOverride
-                                  ? "尚未填寫訂單數，無法計算客單價"
+                                  ? "還沒填單數，算不出客單價"
                                   : o.count > 0
-                                  ? "至昨日尚無營收，無法計算客單價"
-                                  : "單數為 0，無法計算客單價"
+                                  ? "到昨天還沒有營收，算不出客單價"
+                                  : "單數是 0，算不出客單價"
                               }
                               style={{
                                 border: "1px solid var(--border)",
@@ -7459,7 +8098,7 @@ function Dashboard() {
                         color: "var(--text-dim)",
                       }}
                     >
-                      ※ 未填寫的通路以「營收 ÷ 10,000」推估訂單數（有營收至少 1 單），不列客單價
+                      ※ 沒填單數的通路先用「營收 ÷ 10,000」估（至少 1 單），不算客單價
                     </div>
                   )}
                   <div
@@ -7500,7 +8139,7 @@ function Dashboard() {
                   <div className="auto-warn" role="status">
                     <AlertTriangle size={14} />
                     <span>
-                      尚未取得雲端資料（離線或連線中），暫時不能編輯；連上後會自動解鎖。
+                      還沒連上雲端，暫時不能改；連上會自動解鎖。
                     </span>
                   </div>
                 )}
@@ -7508,8 +8147,7 @@ function Dashboard() {
                   <div className="auto-warn" role="status">
                     <AlertTriangle size={14} />
                     <span>
-                      {/* 整句寫成一個字串：JSX 換行會變成一個空白（原本畫面上是「會在 次日早上」） */}
-                      {"網店／POS／蝦皮／Google／Meta 由自動餵數維護：手動修改的值會在次日早上 07:30 被校正回 API 真值。MOMO／其他通路仍需手動維護。"}
+                      {autoEditText}
                     </span>
                     <button type="button" onClick={() => setAutoEditNotice(false)}>
                       知道了
@@ -7674,29 +8312,30 @@ function Dashboard() {
                         className="range-chip"
                         title={
                           lastDataDay > 0
-                            ? `本月資料只到 ${lastDataDay} 日，選取區間含 ${rangeMissingDays} 天尚無資料；右側去年同期／上月同區間是照 ${effRangeStart}–${effRangeEnd}日 完整比對，故年增偏低屬正常`
-                            : "本月第一筆資料還沒進來（自動餵數每天早上寫入昨日資料）；有資料之前，右側不計算年增與月增"
+                            ? `${rangeNote}；右邊是拿去年、上個月的 ${effRangeStart}–${effRangeEnd} 日整段來比，所以百分比會偏低`
+                            : "這個月第一筆數字還沒進來（每天早上 07:30 寫入昨天的數字），進來後右邊才會算百分比"
                         }
                       >
                         {/* 每月 1 號早上資料還沒進來時 lastDataDay＝0，「資料至 0 日」讀不通 */}
-                        {lastDataDay > 0
-                          ? `⚠ 本月資料至 ${lastDataDay} 日（區間含 ${rangeMissingDays} 天未發生）`
-                          : "⚠ 本月資料尚未進來"}
+                        {`⚠ ${rangeNote}${rangeYoY === null && rangeMoM === null ? "" : "，百分比會偏低"}`}
                       </div>
                     )}
                     <div className="range-chip">
-                      去年同期 <strong>{money(rangeStats.lastYear)}</strong>
+                      去年同期{" "}
+                      <strong>
+                        {rangeStats.lastYear === null ? "沒有每日資料" : money(rangeStats.lastYear)}
+                      </strong>
                       {rangeYoY !== null ? (
                         <span className={rangeYoY >= 0 ? "up" : "down"}>
                           {rangeYoY >= 0 ? "+" : ""}
                           {rangeYoY.toFixed(1)}%
                         </span>
-                      ) : (
+                      ) : rangeStats.lastYear === null ? null : (
                         <span>—</span>
                       )}
                     </div>
                     <div className="range-chip">
-                      上月({rangeStats.prevMonthTab})同區間{" "}
+                      {rangeStats.prevMonthTab}同一段{" "}
                       <strong>{money(rangeStats.prevMonth)}</strong>
                       {rangeMoM !== null ? (
                         <span className={rangeMoM >= 0 ? "up" : "down"}>
@@ -7710,43 +8349,43 @@ function Dashboard() {
                     {/* 0 天時顯示「—」不顯示 $0：區間內還沒有這種日子（例：月初選到週末前），
                         印 $0 會被讀成「那天做 0 元」 */}
                     <div className="range-chip">
-                      平日均{" "}
+                      平日平均{" "}
                       <strong>
                         {dayTypeStats.wdDays
                           ? money(dayTypeStats.avgWeekday)
                           : "—"}
                       </strong>
-                      <span>({dayTypeStats.wdDays}天)</span>
+                      <span>{dayTypeStats.wdDays} 天</span>
                     </div>
                     {holidayTableIncomplete(
                       getCalendarYearMonth(activeYear, activeMonth).calendarYear
                     ) && (
                       <div
                         className="range-chip"
-                        title="農曆假日（春節/端午/中秋等）需等官方行事曆公布後增補到 TW_HOLIDAYS"
+                        title="春節、端午、中秋這些農曆假日，要等政府公布行事曆才能補上"
                       >
                         ⚠{" "}
                         {
                           getCalendarYearMonth(activeYear, activeMonth)
                             .calendarYear
                         }{" "}
-                        假日表未補齊，平/假日分析僅供參考
+                        假日表還沒補齊，平日／假日只供參考
                       </div>
                     )}
                     <div className="range-chip">
-                      假日均{" "}
+                      假日平均{" "}
                       <strong>
                         {dayTypeStats.weDays
                           ? money(dayTypeStats.avgWeekend)
                           : "—"}
                       </strong>
-                      <span>({dayTypeStats.weDays}天)</span>
+                      <span>{dayTypeStats.weDays} 天</span>
                       {dayTypeStats.diffPct !== null && (
                         <span
                           className={dayTypeStats.diffPct >= 0 ? "up" : "down"}
                         >
-                          {dayTypeStats.diffPct >= 0 ? "+" : ""}
-                          {dayTypeStats.diffPct.toFixed(0)}% vs 平日
+                          比平日 {dayTypeStats.diffPct >= 0 ? "+" : ""}
+                          {dayTypeStats.diffPct.toFixed(0)}%
                         </span>
                       )}
                     </div>
@@ -7786,7 +8425,7 @@ function Dashboard() {
                               {(ch.key === "web" || ch.key === "pos") && (
                                 <span
                                   className="auto-chip"
-                                  title="由自動餵數維護（每天早上 07:30 寫入昨日並回刷近 14 天），手動修改會在次日被校正"
+                                  title="每天早上 07:30 自動寫入昨天的數字，並更正近 14 天；手動改的隔天會被換掉"
                                 >
                                   自動
                                 </span>
@@ -7794,7 +8433,7 @@ function Dashboard() {
                               {ch.key === "shopee" && (
                                 <span
                                   className="auto-chip"
-                                  title="由自動餵數維護（蝦皮 Open API，每日回刷近 2 個月）"
+                                  title="每天早上 07:30 自動寫入昨天的數字，並更正近 2 個月；手動改的隔天會被換掉"
                                 >
                                   自動
                                 </span>
@@ -7881,13 +8520,9 @@ function Dashboard() {
                                       data-ch={ch.key}
                                       value={displayCell(row[ch.key], cid)}
                                       aria-label={`${row.day}日 ${ch.label} 營收`}
-                                      onChange={(e) =>
-                                        setRowValue(
-                                          row.day,
-                                          ch.key,
-                                          e.target.value
-                                        )
-                                      }
+                                      onChange={typeCell(cid, (v) =>
+                                        setRowValue(row.day, ch.key, v)
+                                      )}
                                       onFocus={(e) => handleCellFocus(e, cid)}
                                       onBlur={handleCellBlur}
                                       onKeyDown={handleCellKeyDown}
@@ -7914,13 +8549,9 @@ function Dashboard() {
                                       aria-label={`${row.day}日 ${labelOf(
                                         key
                                       )} 營收`}
-                                      onChange={(e) =>
-                                        setRowValue(
-                                          row.day,
-                                          key,
-                                          e.target.value
-                                        )
-                                      }
+                                      onChange={typeCell(cid, (v) =>
+                                        setRowValue(row.day, key, v)
+                                      )}
                                       onFocus={(e) => handleCellFocus(e, cid)}
                                       onBlur={handleCellBlur}
                                       onKeyDown={handleCellKeyDown}
@@ -8038,6 +8669,14 @@ class ErrorBoundary extends React.Component {
   }
   render() {
     if (!this.state.error) return this.props.children;
+    let dark = false;
+    try {
+      dark = localStorage.getItem("hq_warroom_theme") === "dark";
+    } catch {}
+    const c = dark
+      ? { bg: "#1F1E1B", fg: "#F2EFE8", dim: "#B8B3A8", line: "#4A4740", btn: "#F2EFE8", btnFg: "#1F1E1B" }
+      : { bg: "#FAF9F6", fg: "#1F1E1B", dim: "#5E5A52", line: "#CFCAC0", btn: "#1F1E1B", btnFg: "#FFFFFF" };
+    const btn = { padding: "12px 24px", borderRadius: 10, fontSize: 18, fontWeight: 700, cursor: "pointer", fontFamily: "inherit" };
     return (
       <div
         style={{
@@ -8045,56 +8684,36 @@ class ErrorBoundary extends React.Component {
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
-          background: "#0D1520",
-          color: "#E8EFF8",
-          fontFamily: "system-ui, sans-serif",
+          background: c.bg,
+          color: c.fg,
+          fontFamily: "'DM Sans', 'Noto Sans TC', system-ui, sans-serif",
           padding: 24,
         }}
       >
-        <div style={{ maxWidth: 440, textAlign: "center" }}>
-          <div style={{ fontSize: 40, marginBottom: 12 }}>⚠️</div>
-          <h2 style={{ margin: "0 0 8px" }}>頁面發生錯誤</h2>
-          <p style={{ color: "#8FA3BE", fontSize: 14, lineHeight: 1.7 }}>
-            資料仍安全保存在雲端與本機備份，重新載入即可恢復。
-            若持續發生，請截圖主控台錯誤訊息回報。
+        <div style={{ maxWidth: 520, textAlign: "center" }}>
+          <h2 style={{ margin: "0 0 12px", fontSize: 28 }}>畫面出了問題</h2>
+          <p style={{ color: c.dim, fontSize: 18, lineHeight: 1.7, margin: 0 }}>
+            數字都還在雲端，按「重新載入」就會回來。一直出現的話，把這個畫面拍給 Claude 看。
           </p>
-          <div
-            style={{
-              display: "flex",
-              gap: 10,
-              justifyContent: "center",
-              marginTop: 18,
-            }}
-          >
+          <div style={{ display: "flex", gap: 12, justifyContent: "center", marginTop: 24 }}>
             <button
+              type="button"
               onClick={() => window.location.reload()}
-              style={{
-                padding: "10px 18px",
-                borderRadius: 10,
-                border: "none",
-                background: "#3B82F6",
-                color: "#fff",
-                fontWeight: 700,
-                cursor: "pointer",
-              }}
+              style={{ ...btn, border: "1px solid " + c.btn, background: c.btn, color: c.btnFg }}
             >
               重新載入
             </button>
             <button
+              type="button"
               onClick={() => this.setState({ error: null })}
-              style={{
-                padding: "10px 18px",
-                borderRadius: 10,
-                border: "1px solid rgba(255,255,255,.2)",
-                background: "transparent",
-                color: "#E8EFF8",
-                fontWeight: 700,
-                cursor: "pointer",
-              }}
+              style={{ ...btn, border: "1px solid " + c.line, background: "transparent", color: c.fg }}
             >
-              嘗試繼續
+              先試著繼續
             </button>
           </div>
+          <p style={{ color: c.dim, fontSize: 14, margin: "24px 0 0", wordBreak: "break-word" }}>
+            {String(this.state.error?.message || this.state.error).slice(0, 200)}
+          </p>
         </div>
       </div>
     );
