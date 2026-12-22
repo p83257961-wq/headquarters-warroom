@@ -4285,7 +4285,7 @@ function Dashboard() {
     const shownCh = phoneAllCh ? donutData : donutData.slice(0, 3);
     // 雲端資料還沒到、這台手機也沒有上次的紀錄：先寫「讀取中」，不要拿 0 去算達標跟比較
     const waiting = !hydrated && ytd === 0 && currentRevenue === 0;
-    const syncText = !hydrated ? "讀取中…" : {
+    const syncText = !hydrated ? (syncState === "error" ? "" : "讀取中…") : {
       syncing: "存檔中…",
       synced: "已存好 ✓",
     }[syncState];
@@ -4361,10 +4361,10 @@ function Dashboard() {
               </span>
             )}
           </div>
-          <div className="ph-big">{waiting ? "讀取中…" : money(currentRevenue)}</div>
+          <div className="ph-big">{waiting ? (syncState === "error" ? "—" : "讀取中…") : money(currentRevenue)}</div>
           <p className="ph-yoy">
             {waiting
-              ? "正在抓雲端的數字"
+              ? syncState === "error" ? "連不上雲端" : "正在抓雲端的數字"
               : currentRevenue === 0
               ? past
                 ? "這個月沒有營收資料"
@@ -4423,12 +4423,16 @@ function Dashboard() {
               </span>
             )}
           </div>
-          <div className="ph-mid">{waiting ? "讀取中…" : money(ytd)}</div>
+          <div className="ph-mid">{waiting ? (syncState === "error" ? "—" : "讀取中…") : money(ytd)}</div>
           <p className="ph-yoy">
-            {waiting ? "正在抓雲端的數字" : ytdLastYear > 0 ? <>比去年同期 <b className={ytdYoY >= 0 ? "up" : "down"}>{phonePct(ytdYoY)}</b></> : "去年沒有資料可以比"}
+            {waiting ? (syncState === "error" ? "連不上雲端" : "正在抓雲端的數字") : ytdLastYear > 0 ? <>比去年同期 <b className={ytdYoY >= 0 ? "up" : "down"}>{phonePct(ytdYoY)}</b></> : "去年沒有資料可以比"}
           </p>
-          <div className="ph-goal"><b>年度達標 {annualRate.toFixed(0)}%</b></div>
-          <div className="ph-bar"><i style={{ width: `${Math.min(annualRate, 100)}%` }} /></div>
+          {!waiting && (
+            <>
+              <div className="ph-goal"><b>年度達標 {annualRate.toFixed(0)}%</b></div>
+              <div className="ph-bar"><i style={{ width: `${Math.min(annualRate, 100)}%` }} /></div>
+            </>
+          )}
         </section>
 
         {/* ③ 每日營收：一天一列，點開打數字 */}
@@ -4525,7 +4529,7 @@ function Dashboard() {
         {/* ④ 各通路 */}
         <section className="ph-card" data-zone="各通路">
           <div className="ph-head"><h2>各通路<small>{activeMonth}</small></h2></div>
-          {donutData.length === 0 && <p className="ph-note">{waiting ? "讀取中…" : "這個月還沒有營收。"}</p>}
+          {donutData.length === 0 && <p className="ph-note">{waiting ? (syncState === "error" ? "連不上雲端" : "讀取中…") : "這個月還沒有營收。"}</p>}
           {shownCh.map((c) => {
             const share = currentRevenue ? (c.value / currentRevenue) * 100 : 0;
             return (
@@ -4731,7 +4735,12 @@ function Dashboard() {
         <p className="ph-foot">新增通路、匯出、備份請用電腦打開。</p>
         {syncState === "error" && (
           <div className="ph-err" role="alert">
-            <span>剛才打的還沒存到雲端</span>
+            {/* 紅條有兩種情況：打了沒存到、根本沒打但讀不到雲端。兩句話要分開，不然會以為自己打的不見了 */}
+            <span>
+              {dirtyRef.current || dirtyMonthsRef.current.size > 0
+                ? "剛才打的還沒存到雲端"
+                : "連不上雲端，數字可能不是最新的"}
+            </span>
             <button type="button" className="ph-btn" onClick={retrySync}>重試</button>
           </div>
         )}
