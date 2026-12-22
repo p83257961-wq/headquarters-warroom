@@ -25,6 +25,8 @@ import {
   Zap,
   Cloud,
   Loader2,
+  Moon,
+  Sun,
   CheckCircle2,
   AlertTriangle,
 } from "lucide-react";
@@ -1670,6 +1672,166 @@ function pruneAllYears(all) {
 }
 
 /* =========================
+   手機版（≤600px）的畫面與樣式
+   2026-12-22：字級、間距、一個重點一張卡學出貨KPI v6；顏色全部用上面的主題變數，淺色／深色都跟電腦版一樣。
+   規則：主要文字 16px 起、次要說明最小 14px、能按的 48px（最低 44px）、輸入格字 ≥16px
+   （iPhone 點到 16px 以下的輸入格會自己把畫面放大）。
+========================= */
+const PHONE_QUERY = "(max-width: 600px)";
+function useIsPhone() {
+  const [is, setIs] = useState(() => {
+    try {
+      return window.matchMedia(PHONE_QUERY).matches;
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    const m = window.matchMedia(PHONE_QUERY);
+    const on = () => setIs(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return is;
+}
+
+const PHONE_CSS = `
+  .ph { padding: 12px 12px calc(28px + env(safe-area-inset-bottom)); max-width: 600px; margin: 0 auto; font-size: 16px; line-height: 1.5; color: var(--text-primary); display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+  .ph h1 { font-size: 22px; font-weight: 900; letter-spacing: -.02em; line-height: 1.3; }
+  .ph h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 18px; font-weight: 800; line-height: 1.4; }
+  .ph h2 small { font-size: 15px; font-weight: 500; color: var(--text-dim); }
+  .ph h3 { margin: 18px 0 8px; font-size: 16px; font-weight: 800; }
+  .ph button, .ph select { -webkit-tap-highlight-color: transparent; }
+  .ph svg { flex: 0 0 auto; }
+  .ph .up { color: var(--green); }
+  .ph .down { color: var(--red); }
+
+  .ph-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .ph-icon { display: grid; place-items: center; width: 48px; height: 48px; border: 1px solid var(--border-bright); border-radius: 14px; background: var(--bg-surface); color: var(--text-primary); cursor: pointer; }
+  .ph-month { display: grid; grid-template-columns: 48px minmax(0,1fr) minmax(0,1fr) 48px; gap: 8px; }
+  .ph-month select, .ph-select {
+    width: 100%; height: 48px; padding: 0 30px 0 14px; border: 1px solid var(--border-bright); border-radius: 14px;
+    background: var(--bg-surface) no-repeat right 12px center / 12px 8px;
+    background-image: linear-gradient(45deg, transparent 50%, var(--text-dim) 50%), linear-gradient(-45deg, transparent 50%, var(--text-dim) 50%);
+    background-size: 6px 6px, 6px 6px; background-position: right 18px center, right 12px center;
+    color: var(--text-primary); font-size: 18px; font-weight: 800; -webkit-appearance: none; appearance: none; outline-offset: 2px;
+  }
+  .ph-select { font-size: 16px; font-weight: 700; }
+  .ph select option { background: var(--bg-surface); color: var(--text-primary); }
+  /* 資料新鮮度：綠燈不顯示，有狀況才出現 */
+  .ph-alerts:not(:has(.sync-error, .sync-syncing, .sync-idle)) { display: none; }
+  .ph-alerts { display: grid; gap: 8px; }
+  .ph-alerts .sync-badge { min-height: 48px; padding: 8px 14px; font-size: 16px; border-radius: 14px; }
+  .ph-alerts .feed-badge.sync-synced { display: none; }
+
+  .ph-card { padding: 16px; border: 1px solid var(--border); border-radius: 18px; background: var(--bg-surface); box-shadow: var(--shadow-card); }
+  .ph-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .ph-pill { flex: 0 0 auto; padding: 3px 11px; border-radius: 99px; background: var(--bg-elevated); color: var(--text-secondary); font-size: 15px; font-weight: 700; white-space: nowrap; }
+  .ph-pill.good { background: var(--green-dim); color: var(--green); }
+  .ph-pill.bad { background: var(--red-dim); color: var(--red); }
+  .ph-big, .ph-mid, .ph-two b, .ph-line b, .ph-ch b, .ph-day strong, .ph-cols, .ph-form input, .ph-order b { font-family: 'DM Mono', monospace; letter-spacing: -.03em; }
+  .ph-big { margin-top: 6px; font-size: clamp(38px, 12vw, 48px); font-weight: 900; line-height: 1.15; }
+  .ph-mid { margin-top: 4px; font-size: clamp(28px, 8.6vw, 34px); font-weight: 900; line-height: 1.2; }
+  .ph-yoy { margin-top: 4px; font-size: 17px; }
+  .ph-yoy b { font-family: 'DM Mono', monospace; font-size: 21px; letter-spacing: -.03em; }
+  .ph-goal { display: flex; align-items: baseline; justify-content: space-between; margin-top: 14px; }
+  .ph-goal b { font-size: 18px; }
+  .ph-goal span { font-size: 16px; color: var(--text-secondary); }
+  /* 文字前面的小紅線＝下面橫條上那條紅線的說明 */
+  .ph-goal span::before { content: ""; display: inline-block; width: 3px; height: 14px; margin-right: 6px; border-radius: 2px; background: var(--red); vertical-align: -2px; }
+  .ph-bar { position: relative; height: 12px; margin-top: 6px; border-radius: 99px; background: var(--bg-elevated); }
+  .ph-bar i { display: block; height: 100%; border-radius: 99px; background: var(--gold); }
+  .ph-bar u { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--red); }
+  .ph-bar.thin { height: 8px; margin-top: 2px; }
+  .ph-note { margin-top: 8px; font-size: 16px; color: var(--text-secondary); }
+  .ph-two { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin-top: 14px; }
+  .ph-two > div { padding: 12px; border-radius: 14px; background: var(--bg-elevated); }
+  .ph-two > div:only-child { grid-column: 1 / -1; }
+  .ph-two span, .ph-two small { display: block; font-size: clamp(14px, 3.85vw, 15px); color: var(--text-secondary); line-height: 1.4; }
+  .ph-two b { display: block; margin: 2px 0; font-size: clamp(17px, 5.4vw, 22px); font-weight: 900; line-height: 1.3; }
+
+  .ph-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 8px 18px; border: 1px solid var(--border-bright); border-radius: 14px; background: var(--bg-surface); color: var(--text-primary); font-size: 16px; font-weight: 700; cursor: pointer; }
+  .ph-btn.on { background: var(--gold); border-color: var(--gold); color: var(--on-gold); }
+  .ph-btn.wide { width: 100%; margin-top: 12px; }
+  .ph-hint { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .ph-hint .ph-btn { flex: 0 0 auto; }
+  .ph-sync { font-size: 15px; color: var(--text-secondary); white-space: nowrap; }
+  .ph-warn { margin-top: 10px; padding: 12px; border-radius: 14px; background: var(--bg-elevated); font-size: 16px; }
+  .ph-warn .ph-btn { margin-top: 8px; }
+
+  .ph-cols { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 4px; font-size: clamp(15px, 4.1vw, 16px); color: var(--text-secondary); text-align: right; }
+  .ph-cols-head { margin-top: 12px; padding-bottom: 6px; font-family: inherit; letter-spacing: 0; font-weight: 700; border-bottom: 1px solid var(--border-bright); }
+  .ph-day { border-bottom: 1px solid var(--border); }
+  .ph-day.today { margin: 0 -16px; padding: 0 16px; background: var(--row-today-bg); }
+  .ph-day-btn { display: block; width: 100%; min-height: 64px; padding: 10px 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+  .ph-day-top { display: flex; align-items: center; gap: 6px; }
+  .ph-day-top b { min-width: 1.35em; font-size: 19px; font-weight: 800; }
+  .ph-day-top em { font-style: normal; font-size: 16px; color: var(--text-secondary); }
+  .ph-day-top em.off { color: var(--red); }
+  .ph-day-top strong { margin-left: auto; font-size: 19px; font-weight: 900; }
+  .ph-tag { padding: 1px 8px; border-radius: 8px; background: var(--bg-elevated); color: var(--text-primary); font-style: normal; font-size: 14px; font-weight: 700; white-space: nowrap; }
+  .ph-day.today .ph-tag:not(.low, .spike, .zero) { background: var(--gold); color: var(--on-gold); }
+  .ph-tag.low { background: var(--red-dim); color: var(--red); }
+  .ph-tag.spike { background: var(--green-dim); color: var(--green); }
+  .ph-chev { color: var(--text-dim); transition: transform .15s ease; }
+  [aria-expanded="true"] .ph-chev { transform: rotate(180deg); }
+
+  .ph-form { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; padding-bottom: 14px; }
+  .ph-form label span { display: block; margin-bottom: 4px; font-size: 16px; font-weight: 700; }
+  .ph-form small { margin-left: 6px; font-size: 14px; font-weight: 500; color: var(--text-dim); }
+  .ph-form input, .ph-rate input { width: 100%; height: 48px; padding: 0 12px; border: 1px solid var(--border-bright); border-radius: 12px; background: var(--bg-surface); color: var(--text-primary); font-size: 18px; font-weight: 700; text-align: right; outline: none; }
+  .ph-form input:focus, .ph-rate input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px var(--focus-ring); }
+  .ph-form input::placeholder { color: var(--text-dim); }
+
+  .ph-ch { display: grid; grid-template-columns: minmax(0,1fr) auto 62px; align-items: baseline; gap: 2px 8px; padding: 10px 0 8px; }
+  .ph-ch span { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
+  .ph-ch b { font-size: 19px; font-weight: 800; }
+  .ph-ch small { font-size: 16px; color: var(--text-secondary); text-align: right; }
+  .ph-ch .ph-bar { grid-column: 1 / -1; }
+
+  .ph-fold { padding: 0; }
+  .ph-fold-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 64px; padding: 12px 16px; border: 0; border-radius: 18px; background: none; color: inherit; text-align: left; cursor: pointer; }
+  .ph-fold-btn b { display: block; font-size: 18px; font-weight: 800; }
+  .ph-fold-btn small { display: block; font-size: 16px; color: var(--text-secondary); line-height: 1.45; }
+  .ph-fold-body { padding: 0 16px 16px; }
+  .ph-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .ph-line small { display: block; font-size: 15px; color: var(--text-secondary); line-height: 1.4; }
+  .ph-line b { flex: 0 0 auto; font-size: 18px; font-weight: 800; }
+  .ph-rate span { flex: 1; }
+  .ph-rate input { width: 96px; }
+  .ph-chart { height: 270px; margin: 14px 0 0; }
+  .ph-range { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .ph-range > * { flex: 1; }
+  .ph-range > span { flex: 0 0 auto; }
+  .ph-orders { display: block; padding: 0; }
+  .ph-order { display: grid; grid-template-columns: minmax(0,1fr) 92px 84px; align-items: center; gap: 8px; padding: 5px 0; }
+  .ph-order > span { font-size: 16px; font-weight: 700; }
+  .ph-order > span small { display: block; margin: -4px 0 0; }
+  .ph-order b { font-size: 16px; font-weight: 800; text-align: right; }
+  .ph-order.head { font-size: 15px; color: var(--text-secondary); }
+  .ph-order.head span { font-size: 15px; font-weight: 500; }
+  .ph-order.head span:not(:first-child) { text-align: right; }
+  .ph-brief { padding: 14px; border-radius: 14px; background: var(--bg-elevated); font-size: 16px; line-height: 1.65; white-space: pre-line; overflow-wrap: anywhere; }
+  .ph-form .ph-warn { grid-column: 1 / -1; margin-top: 0; }
+  .ph-err { position: fixed; z-index: 50; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: space-between; gap: 10px; max-width: 576px; margin: 0 auto; padding: 10px 10px 10px 16px; border-radius: 16px; background: var(--red); color: var(--bg-surface); font-size: 16px; font-weight: 700; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
+  .ph-err .ph-btn { flex: 0 0 auto; border-color: transparent; }
+  .ph:has(.ph-err) { padding-bottom: 100px; }
+  .ph-foot { padding: 4px 0; font-size: 15px; color: var(--text-dim); text-align: center; }
+
+  /* 小螢幕（320–350px）：四格排一列，左右鈕與內距收一點，年份才不會被箭頭蓋住 */
+  @media (max-width: 350px) {
+    .ph-month { grid-template-columns: 44px minmax(0,1fr) minmax(0,1fr) 44px; gap: 6px; }
+    .ph-month .ph-icon { width: 44px; }
+    .ph-month select { padding: 0 22px 0 10px; font-size: 17px; background-position: right 14px center, right 8px center; }
+  }
+
+  .ph .tooltip-card { min-width: 230px; padding: 14px 16px; }
+  .ph .tooltip-label, .ph .tooltip-val, .ph .tooltip-val.sec, .ph .tooltip-yoy-box { font-size: 15px; }
+  .ph .tooltip-running { font-size: 14px; }
+`;
+
+/* =========================
    Small Components
 ========================= */
 function SyncBadge({ syncState, lastSyncedAt, onRetry }) {
@@ -2065,6 +2227,17 @@ function Dashboard() {
   const [rangeEnd, setRangeEnd] = useState(31);
   // 趨勢圖通路篩選："all" 或單一通路 key
   const [trendChannel, setTrendChannel] = useState("all");
+  // 手機版專用的畫面狀態（哪一天點開、哪幾塊展開），不存檔
+  const isPhone = useIsPhone();
+  const [phoneDay, setPhoneDay] = useState(null);
+  const [phoneAllDays, setPhoneAllDays] = useState(false);
+  const [phoneAllCh, setPhoneAllCh] = useState(false);
+  const [phoneOpen, setPhoneOpen] = useState({});
+  const phoneRangeSetRef = useRef(false);
+  useEffect(() => {
+    setPhoneDay(null);
+    setPhoneAllDays(false);
+  }, [activeYear, activeMonth]);
   const [targetGrowthRate, setTargetGrowthRate] = useState(() => {
     try {
       return localStorage.getItem("hq_warroom_growth_rate") || "5";
@@ -2166,7 +2339,8 @@ function Dashboard() {
       box.removeEventListener("mouseleave", hide);
       document.removeEventListener("pointerdown", onDown, true);
     };
-  }, []);
+    // 手機版的走勢圖點開才有，外框出現（或手機／電腦版互換）時要重新掛
+  }, [isPhone, phoneOpen.trend]);
 
   // 分頁名稱：宿主頁面預設叫「React」，手機分頁列／書籤只看得到那四個字。
   // 這裡直接設成戰情室名稱，不管貼到哪個宿主都會對（與 viewport 同屬宿主頁面修補）。
@@ -3926,6 +4100,645 @@ function Dashboard() {
   const yoyMuted = currentRevenue === 0;
   const targetMuted = currentRevenue === 0;
 
+  // 走勢圖本體：電腦版與手機共用，手機只把字放大、長條變細
+  const trendChart = (phone) => (
+      <ComposedChart
+        data={deferredTrendData}
+        barCategoryGap={phone ? 6 : 28}
+        accessibilityLayer={false}
+      >
+        <CartesianGrid
+          vertical={false}
+          stroke={tc.border}
+          strokeDasharray="3 6"
+        />
+        <XAxis
+          dataKey="month"
+          // 手機 12 個月的字放大後排不下：只寫數字；最窄的手機（<360px）隔一個月寫一個，不會黏在一起
+          {...(phone ? { interval: window.innerWidth < 360 ? 1 : 0, tickFormatter: (m) => m.replace("月", "") } : {})}
+          tickLine={false}
+          axisLine={false}
+          tick={{
+            fill: tc.textDim,
+            fontSize: phone ? 14 : 11,
+            fontFamily: "'DM Mono', monospace",
+          }}
+        />
+        <YAxis
+          {...(phone ? { width: 52 } : {})}
+          tickFormatter={(v) =>
+            Math.round(Number(v) / 10000) + "萬"
+          }
+          tickLine={false}
+          axisLine={false}
+          tick={{
+            fill: tc.textDim,
+            fontSize: phone ? 14 : 11,
+            fontFamily: "'DM Mono', monospace",
+          }}
+        />
+        <Tooltip
+          content={
+            <TooltipCard
+              runningMonth={runningMonthTab}
+              runningYoY={runningTrendCompare?.yoy ?? null}
+              runningLastYear={
+                runningTrendCompare?.lastYearSamePeriod ?? null
+              }
+              runningDays={runningElapsed}
+            />
+          }
+          cursor={{ fill: tc.goldGlow }}
+        />
+        <Line
+          type="monotone"
+          dataKey="lastYear"
+          stroke={tc.textDim}
+          strokeWidth={1.5}
+          dot={{ r: 2, fill: tc.textDim }}
+          activeDot={{ r: 3.5 }}
+        />
+        <Line
+          type="monotone"
+          dataKey="target"
+          stroke={tc.goldDim}
+          strokeWidth={1.2}
+          dot={false}
+          strokeDasharray="4 4"
+        />
+        {/* 只有長條本身可點擊跳月（避免整張圖誤觸）；
+            目前檢視的月份以全彩＋描邊突顯，其餘降透明度 */}
+        <Bar
+          dataKey="actual"
+          fill={
+            trendChannel === "all"
+              ? tc.gold
+              : colorOf(trendChannel, 0, theme)
+          }
+          radius={[6, 6, 0, 0]}
+          barSize={phone ? 16 : 26}
+          cursor="pointer"
+          onClick={(d) => {
+            if (d && d.month) loadMonth(d.month);
+          }}
+        >
+          {deferredTrendData.map((entry) => {
+            const isRun = entry.month === runningMonthTab;
+            const isAct = entry.month === activeMonth;
+            return (
+              <Cell
+                key={entry.month}
+                // 進行中月份：半透明＋虛線框＝「這根還沒長完」，
+                // 避免月中被誤讀成衰退
+                // 進行中且正在檢視（每天開頁的預設）：保留較高不透明度＋虛線框；
+                // 進行中但沒在看：降到 0.45 當背景
+                fillOpacity={isRun ? (isAct ? 0.8 : 0.45) : isAct ? 1 : 0.55}
+                stroke={isRun || isAct ? tc.gold : "none"}
+                strokeWidth={isAct ? 1.5 : isRun ? 1.2 : 0}
+                strokeDasharray={isRun ? "4 3" : undefined}
+              />
+            );
+          })}
+        </Bar>
+      </ComposedChart>
+  );
+
+  // ── 手機版（≤600px）──────────────────────────────────────────────
+  // 2026-12-22 老闆：「出貨KPI 新樣式不錯，字又大，要套到其他系統嗎」→「先做戰情室」。
+  // 手機原本是電腦版縮小（九成文字不到 14px、表格輸入格 38px），這裡改成另一套畫面：
+  // 字 16px 起、按鈕與輸入格 48px，本月／去年同期／達標排最前面，細的收起來點了再看。
+  // 只換畫面：數字、存檔、合併、自動餵數全部用上面同一套變數與函式，沒有另外算。
+  const phoneMonthStep = (d) => {
+    const i = MONTH_TABS.indexOf(activeMonth) + d;
+    const y = String(Number(activeYear) + (i < 0 ? -1 : i > 11 ? 1 : 0));
+    if (!YEAR_OPTIONS.includes(y)) return;
+    setActiveYear(y);
+    setActiveMonth(MONTH_TABS[(i + 12) % 12]);
+  };
+  const phoneFold = (key, title, sub, body) => (
+    <section className="ph-card ph-fold" data-zone={title}>
+      <button
+        type="button"
+        className="ph-fold-btn"
+        aria-expanded={!!phoneOpen[key]}
+        onClick={() => {
+          // 進行中的月份第一次點開「跟去年、上月比」：先看「1 號到今天」，跟最上面的百分比對得起來。
+          // 只在第一次給預設；之後老闆自己選的範圍一律不動
+          if (key === "compare" && !phoneRangeSetRef.current) {
+            phoneRangeSetRef.current = true;
+            if (isFullRange && _isRunningMonth(activeMonth)) setRangeEnd(_today.getDate());
+          }
+          setPhoneOpen((p) => ({ ...p, [key]: !p[key] }));
+        }}
+      >
+        <span>
+          <b>{title}</b>
+          <small>{sub}</small>
+        </span>
+        <ChevronDown size={22} className="ph-chev" />
+      </button>
+      {phoneOpen[key] && <div className="ph-fold-body">{body()}</div>}
+    </section>
+  );
+  const phoneLine = (label, value, note, tone) => (
+    <div className="ph-line" key={label}>
+      <span>
+        {label}
+        {note && <small>{note}</small>}
+      </span>
+      <b className={tone || ""}>{value}</b>
+    </div>
+  );
+  // 手機鍵盤的「前往／Enter」：跳同一天的下一個通路，最後一格就收鍵盤
+  const phoneNextInput = (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const all = Array.from(e.target.closest(".ph-form").querySelectorAll("input"));
+    const next = all[all.indexOf(e.target) + 1];
+    if (next) next.focus();
+    else e.target.blur();
+  };
+  // 打到自動通路才出現的提醒。放在輸入格「下面」：放上面會把正在打的格子往下推
+  const phoneAutoNotice = autoEditNotice && (
+    <div className="ph-warn" role="status">
+      <p>網店、POS、蝦皮每天早上 07:30 會用系統的數字蓋過；其他通路以你打的為準。</p>
+      <button type="button" className="ph-btn" onClick={() => setAutoEditNotice(false)}>知道了</button>
+    </div>
+  );
+  const phonePct = (v, digits = 1) => `${v >= 0 ? "+" : ""}${v.toFixed(digits)}%`;
+  // 一格放不下 7 位數（320px 的手機一格只有 67px）：破百萬改用「萬」，點開那天看得到完整數字
+  const phoneCell = (raw) => {
+    if (String(raw ?? "").trim() === "") return "—";
+    const v = n(raw);
+    return v >= 1000000 ? `${(v / 10000).toFixed(1)}萬` : num(v);
+  };
+
+  const renderPhone = () => {
+    const running = _isRunningMonth(activeMonth);
+    const past = paceInfo.status === "past";
+    const lastDay = running ? _today.getDate() : past ? daysInMonth : 0;
+    // 最新的一天排最上面：打今天、看昨天都不用往下捲
+    const days = monthData.rows
+      .filter((r) => r.day <= (phoneAllDays ? daysInMonth : lastDay))
+      .sort((a, b) => b.day - a.day);
+    const shownDays = phoneAllDays ? days : days.slice(0, 7);
+    const shownCh = phoneAllCh ? donutData : donutData.slice(0, 3);
+    // 雲端資料還沒到、這台手機也沒有上次的紀錄：先寫「讀取中」，不要拿 0 去算達標跟比較
+    const waiting = !hydrated && ytd === 0 && currentRevenue === 0;
+    const syncText = !hydrated ? "讀取中…" : {
+      syncing: "存檔中…",
+      synced: "已存好 ✓",
+    }[syncState];
+    return (
+      <main className="ph">
+        <style>{PHONE_CSS}</style>
+        <header className="ph-top" data-zone="最上面">
+          <h1>總部營收戰情室</h1>
+          <button
+            type="button"
+            className="ph-icon"
+            onClick={toggleTheme}
+            aria-label={theme === "dark" ? "切換淺色模式" : "切換深色模式"}
+          >
+            {theme === "dark" ? <Sun size={22} /> : <Moon size={22} />}
+          </button>
+        </header>
+        <nav className="ph-month" data-zone="最上面" aria-label="選擇月份">
+          <button type="button" className="ph-icon" onClick={() => phoneMonthStep(-1)} aria-label="上個月">
+            <ChevronDown size={24} style={{ transform: "rotate(90deg)" }} />
+          </button>
+          <select value={activeYear} onChange={(e) => setActiveYear(e.target.value)} aria-label="選擇會計年度">
+            {YEAR_OPTIONS.map((y) => (
+              <option key={y} value={y}>{y}</option>
+            ))}
+          </select>
+          <select value={activeMonth} onChange={(e) => loadMonth(e.target.value)} aria-label="選擇月份">
+            {MONTH_TABS.map((m) => (
+              <option key={m} value={m}>{m}</option>
+            ))}
+          </select>
+          <button type="button" className="ph-icon" onClick={() => phoneMonthStep(1)} aria-label="下個月">
+            <ChevronDown size={24} style={{ transform: "rotate(-90deg)" }} />
+          </button>
+        </nav>
+        {/* 綠燈不顯示（老闆 09-08）；餵數中斷、待補數、存檔失敗才冒出來 */}
+        <div className="ph-alerts" data-zone="最上面">
+          {hydrated && (
+            <FeedBadge
+              feedAt={feedAt}
+              feedAtShopee={feedAtShopee}
+              feedDataTo={feedDataTo}
+              feedDataToShopee={feedDataToShopee}
+              loading={false}
+            />
+          )}
+        </div>
+        {_today.getDate() <= 3 && running && (
+          <section className="ph-card ph-hint" data-zone="最上面">
+            <p>{activeMonth}剛開始，要看上個月收官嗎？</p>
+            <button type="button" className="ph-btn" onClick={jumpToPrevMonth}>看上個月</button>
+          </section>
+        )}
+
+        {/* ① 本月：營收、跟去年同期比、達標進度 */}
+        <section className="ph-card ph-hero" data-zone="本月">
+          <div className="ph-head">
+            <h2>
+              {activeMonth}營收
+              <small>
+                {running
+                  ? todayHasData
+                    ? "含今天"
+                    : "到昨天"
+                  : past
+                  ? "整個月"
+                  : "還沒開始"}
+              </small>
+            </h2>
+            {currentRevenue > 0 && (
+              <span className={`ph-pill ${yoy < -20 ? "bad" : "good"}`}>
+                {yoy < -20 ? "⚠ 需注意" : "✓ 正常"}
+              </span>
+            )}
+          </div>
+          <div className="ph-big">{waiting ? "讀取中…" : money(currentRevenue)}</div>
+          <p className="ph-yoy">
+            {waiting
+              ? "正在抓雲端的數字"
+              : currentRevenue === 0
+              ? past
+                ? "這個月沒有營收資料"
+                : running
+                ? "每天早上 07:30 自動寫入昨天的數字"
+                : "這個月還沒開始"
+              : monthYoyBase
+              ? <>比去年{running ? "同期" : "同月"} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b></>
+              : "去年沒有資料可以比"}
+          </p>
+          {!waiting && currentTarget > 0 && (
+            <>
+              <div className="ph-goal">
+                <b>達標 {achieveRate.toFixed(0)}%</b>
+                {paceInfo.status === "current" && (
+                  <span>時間過了 {paceInfo.timePct.toFixed(0)}%</span>
+                )}
+              </div>
+              <div className="ph-bar">
+                <i style={{ width: `${Math.min(achieveRate, 100)}%` }} />
+                {paceInfo.status === "current" && (
+                  <u style={{ left: `${Math.min(paceInfo.timePct, 100)}%` }} />
+                )}
+              </div>
+              <p className="ph-note">
+                目標 {money(currentTarget)}，
+                {gapToTarget >= 0 ? `超過 ${money(gapToTarget)}` : `還差 ${money(-gapToTarget)}`}
+              </p>
+            </>
+          )}
+          {!waiting && paceInfo.status === "current" && paceInfo.hasTarget && (
+            <div className="ph-two">
+              <div>
+                <span>{paceInfo.needDaily > 0 ? `剩 ${paceInfo.remaining} 天，每天要` : `剩 ${paceInfo.remaining} 天`}</span>
+                <b>{paceInfo.needDaily > 0 ? money(paceInfo.needDaily) : "已達標"}</b>
+                {currentDailyAvg ? <small>目前每天 {money(currentDailyAvg)}</small> : null}
+              </div>
+              {monthProjection ? (
+                <div>
+                  <span>月底預估</span>
+                  <b className={monthProjection >= currentTarget ? "up" : ""}>{money(monthProjection)}</b>
+                  <small>目標的 {((monthProjection / currentTarget) * 100).toFixed(0)}%</small>
+                </div>
+              ) : null}
+            </div>
+          )}
+        </section>
+
+        {/* ② 年度一張小卡 */}
+        <section className="ph-card" data-zone="年度">
+          <div className="ph-head">
+            <h2>年度累計<small>{activeYear} 年 4 月起</small></h2>
+            {ytd > 0 && (
+              <span className={`ph-pill ${paceRate >= 100 ? "good" : paceRate >= 90 ? "" : "bad"}`}>
+                {paceRate >= 100 ? "超前" : paceRate >= 90 ? "貼線" : "落後"}
+              </span>
+            )}
+          </div>
+          <div className="ph-mid">{waiting ? "讀取中…" : money(ytd)}</div>
+          <p className="ph-yoy">
+            {waiting ? "正在抓雲端的數字" : ytdLastYear > 0 ? <>比去年同期 <b className={ytdYoY >= 0 ? "up" : "down"}>{phonePct(ytdYoY)}</b></> : "去年沒有資料可以比"}
+          </p>
+          <div className="ph-goal"><b>年度達標 {annualRate.toFixed(0)}%</b></div>
+          <div className="ph-bar"><i style={{ width: `${Math.min(annualRate, 100)}%` }} /></div>
+        </section>
+
+        {/* ③ 每日營收：一天一列，點開打數字 */}
+        <section className="ph-card" data-zone="每日營收">
+          <div className="ph-head">
+            <h2>每日營收<small>點一天可以改數字</small></h2>
+            {syncText && <span className="ph-sync" role="status">{syncText}</span>}
+          </div>
+          {preHydrateBlocked && !hydrated && (
+            <p className="ph-warn" role="status">還沒連上雲端，暫時不能改；連上會自動解鎖。</p>
+          )}
+          {shownDays.length > 0 && (
+            <div className="ph-cols ph-cols-head">
+              {FIXED_CHANNELS.map((c) => (
+                <span key={c.key} style={{ color: textColorOf(c.key, 0, theme) }}>{c.label}</span>
+              ))}
+              <span>其他</span>
+            </div>
+          )}
+          {shownDays.map((row) => {
+            const total = rowTotal(row, currentChannels);
+            const { wd, holiday, isOff } = dayInfo[row.day] || {};
+            const isToday = row.day === todayDay;
+            const flag = anomalyFlags[row.day];
+            const open = phoneDay === row.day;
+            const others = monthData.dynamicChannels.filter((k) => String(row[k] ?? "").trim() !== "");
+            return (
+              <div key={row.day} className={`ph-day${isToday ? " today" : ""}${open ? " open" : ""}`}>
+                <button
+                  type="button"
+                  className="ph-day-btn"
+                  aria-expanded={open}
+                  aria-label={`${row.day} 日，合計 ${num(total)}，${open ? "收起" : "點開改數字"}`}
+                  onClick={() => setPhoneDay(open ? null : row.day)}
+                >
+                  <span className="ph-day-top">
+                    <b>{row.day}</b>
+                    <em className={isOff ? "off" : ""}>{WEEKDAY_NAMES[wd]}{holiday ? "·假" : ""}</em>
+                    {isToday && <i className="ph-tag">今天</i>}
+                    {flag && (
+                      <i className={`ph-tag ${flag}`}>
+                        {flag === "spike" ? "▲ 異常高" : flag === "low" ? "▼ 異常低" : "○ 無營收"}
+                      </i>
+                    )}
+                    <strong>{total > 0 ? num(total) : isToday ? "點這裡打" : "—"}</strong>
+                    <ChevronDown size={20} className="ph-chev" />
+                  </span>
+                  {!open && (
+                    <span className="ph-cols">
+                      {FIXED_CHANNELS.map((c) => (
+                        <span key={c.key}>{phoneCell(row[c.key])}</span>
+                      ))}
+                      <span>{others.length ? phoneCell(others.reduce((s, k) => s + n(row[k]), 0)) : "—"}</span>
+                    </span>
+                  )}
+                </button>
+                {open && (
+                  <div className="ph-form">
+                    {currentChannels.map((k) => {
+                      const cid = `c-${row.day}-${k}`;
+                      return (
+                        <label key={k}>
+                          <span>
+                            {labelOf(k)}
+                            {AUTO_REV_KEYS.includes(k) && <small>自動</small>}
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            enterKeyHint="next"
+                            data-undo="1"
+                            value={displayCell(row[k], cid)}
+                            aria-label={`${row.day}日 ${labelOf(k)} 營收`}
+                            onChange={(e) => setRowValue(row.day, k, e.target.value)}
+                            onFocus={(e) => handleCellFocus(e, cid)}
+                            onBlur={handleCellBlur}
+                            onKeyDown={phoneNextInput}
+                            onPaste={handleCellPaste(row.day, k)}
+                          />
+                        </label>
+                      );
+                    })}
+                    {phoneAutoNotice}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          <button type="button" className="ph-btn wide" onClick={() => setPhoneAllDays((v) => !v)}>
+            {phoneAllDays ? "只看最近 7 天" : `看整個月（${daysInMonth} 天）`}
+          </button>
+        </section>
+
+        {/* ④ 各通路 */}
+        <section className="ph-card" data-zone="各通路">
+          <div className="ph-head"><h2>各通路<small>{activeMonth}</small></h2></div>
+          {donutData.length === 0 && <p className="ph-note">{waiting ? "讀取中…" : "這個月還沒有營收。"}</p>}
+          {shownCh.map((c) => {
+            const share = currentRevenue ? (c.value / currentRevenue) * 100 : 0;
+            return (
+              <div key={c.key} className="ph-ch">
+                <span>{c.name}</span>
+                <b>{num(c.value)}</b>
+                <small>{share.toFixed(1)}%</small>
+                <div className="ph-bar thin"><i style={{ width: `${Math.max(share, 1)}%`, background: c.color }} /></div>
+              </div>
+            );
+          })}
+          {donutData.length > 3 && (
+            <button type="button" className="ph-btn wide" onClick={() => setPhoneAllCh((v) => !v)}>
+              {phoneAllCh ? "只看前 3 個" : `看全部 ${donutData.length} 個通路`}
+            </button>
+          )}
+        </section>
+
+        {/* ⑤ 細的收起來，標題列先講重點 */}
+        {phoneFold("trend", "全年走勢", "今年每個月，跟去年、目標比", () => (
+          <>
+            <select className="ph-select" value={trendChannel} onChange={(e) => setTrendChannel(e.target.value)} aria-label="選擇趨勢圖通路">
+              <option value="all">全部通路</option>
+              {yearChannels.map((k) => (
+                <option key={k} value={k}>{labelOf(k)}</option>
+              ))}
+            </select>
+            <div ref={trendBoxRef} className="trend-chart-box ph-chart">
+              <ResponsiveContainer width="100%" height="100%">
+                {trendChart(true)}
+              </ResponsiveContainer>
+            </div>
+            <p className="ph-note">
+              {Number(targetGrowthRate) === 0
+                ? "長條＝今年，線＝去年（目標跟去年一樣，同一條線）。"
+                : "長條＝今年，實線＝去年，虛線＝目標。"}
+              點長條會跳到那個月。
+            </p>
+          </>
+        ))}
+        {phoneFold(
+          "compare",
+          "跟去年、上月比",
+          "選幾號到幾號，看平日、假日平均",
+          () => (
+            <>
+              <div className="ph-range">
+                <button type="button" className={`ph-btn${isFullRange ? " on" : ""}`} onClick={() => { setRangeStart(1); setRangeEnd(31); }}>全月</button>
+                {running && _today.getDate() < daysInMonth && (
+                  <button
+                    type="button"
+                    className={`ph-btn${effRangeStart === 1 && effRangeEnd === _today.getDate() ? " on" : ""}`}
+                    onClick={() => { setRangeStart(1); setRangeEnd(_today.getDate()); }}
+                  >
+                    1–{_today.getDate()} 日
+                  </button>
+                )}
+              </div>
+              <div className="ph-range">
+                <select className="ph-select" value={effRangeStart} aria-label="區間起日" onChange={(e) => { const v = Number(e.target.value); setRangeStart(v); if (v > effRangeEnd) setRangeEnd(v); }}>
+                  {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d} 日</option>)}
+                </select>
+                <span>到</span>
+                <select className="ph-select" value={effRangeEnd} aria-label="區間迄日" onChange={(e) => { const v = Number(e.target.value); setRangeEnd(v); if (v < effRangeStart) setRangeStart(v); }}>
+                  {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d} 日</option>)}
+                </select>
+              </div>
+              {rangeIncomplete && (
+                <p className="ph-note">
+                  {lastDataDay > 0
+                    ? `⚠ 資料只到 ${lastDataDay} 日，還有 ${rangeMissingDays} 天沒發生，下面的百分比會偏低。`
+                    : "⚠ 本月資料還沒進來。"}
+                </p>
+              )}
+              {phoneLine(`${effRangeStart}–${effRangeEnd} 日合計`, money(rangeTotals.total))}
+              {phoneLine("比去年同期", rangeYoY === null ? "—" : phonePct(rangeYoY), `去年 ${money(rangeStats.lastYear)}`, rangeYoY === null ? "" : rangeYoY >= 0 ? "up" : "down")}
+              {phoneLine(`比${rangeStats.prevMonthTab}同一段`, rangeMoM === null ? "—" : phonePct(rangeMoM), `${rangeStats.prevMonthTab} ${money(rangeStats.prevMonth)}`, rangeMoM === null ? "" : rangeMoM >= 0 ? "up" : "down")}
+              {phoneLine("平日平均", dayTypeStats.wdDays ? money(dayTypeStats.avgWeekday) : "—", `${dayTypeStats.wdDays} 天`)}
+              {phoneLine(
+                "假日平均",
+                dayTypeStats.weDays ? money(dayTypeStats.avgWeekend) : "—",
+                `${dayTypeStats.weDays} 天${dayTypeStats.diffPct !== null ? `，比平日 ${phonePct(dayTypeStats.diffPct, 0)}` : ""}`
+              )}
+              {holidayTableIncomplete(getCalendarYearMonth(activeYear, activeMonth).calendarYear) && (
+                <p className="ph-note">⚠ 這一年的假日表還沒補齊，平日／假日只供參考。</p>
+              )}
+            </>
+          )
+        )}
+        {phoneFold(
+          "ads",
+          "行銷成本",
+          `${money(roasStats.totalSpend)}${roasStats.adPct === null ? "" : `，佔營收 ${roasStats.adPct.toFixed(1)}%`}`,
+          () => (
+            <>
+              {phoneLine("整體 MER", roasFmt(roasStats.mer), "總營收 ÷ 總廣告費，算到昨天")}
+              {phoneLine("網店 ROAS", roasFmt(roasStats.web), `基準 ${ROAS_BENCHMARKS.web}x`, roasStats.web === null ? "" : roasStats.web >= ROAS_BENCHMARKS.web ? "up" : "down")}
+              {phoneLine("蝦皮 ROAS", roasFmt(roasStats.shopee), `基準 ${ROAS_BENCHMARKS.shopee}x`, roasStats.shopee === null ? "" : roasStats.shopee >= ROAS_BENCHMARKS.shopee ? "up" : "down")}
+              {Object.entries(roasStats.channelRoas)
+                .filter(([k]) => k !== "web" && k !== "shopee")
+                .map(([k, v]) => phoneLine(`${labelOf(k)} ROAS`, roasFmt(v)))}
+              {roasStats.unattributed > 0 && phoneLine("未歸因廣告費", money(roasStats.unattributed), "還沒算進任何通路", "down")}
+              <h3>各平台花費</h3>
+              <div className="ph-form">
+                {adSpendEntries.map(([key, value]) => (
+                  <label key={key}>
+                    <span>{labelOf(key)}{AUTO_AD_KEYS.includes(key) && <small>自動</small>}</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      enterKeyHint="next"
+                      data-undo="1"
+                      value={displayCell(value, `adc-${key}`)}
+                      aria-label={`${labelOf(key)} 廣告費用`}
+                      onChange={(e) => setAdSpendValue(key, e.target.value)}
+                      onFocus={(e) => handleCellFocus(e, `adc-${key}`)}
+                      onBlur={handleCellBlur}
+                      onKeyDown={phoneNextInput}
+                    />
+                  </label>
+                ))}
+                {phoneAutoNotice}
+              </div>
+            </>
+          )
+        )}
+        {phoneFold(
+          "orders",
+          "訂單與客單價",
+          `${hasEstimatedOrders ? "約 " : ""}${num(totalOrdersAllChannels)} 單，平均 ${avgOrderValueAllChannels}`,
+          () => (
+            <>
+              <div className="ph-orders ph-form">
+                <div className="ph-order head"><span>通路</span><span>單數</span><span>客單價</span></div>
+                {orderInfos.map((o) => {
+                  const aov = o.hasOverride && o.count > 0 ? Math.round(o.ratioAmount / o.count) : 0;
+                  return (
+                    <div key={o.key} className="ph-order">
+                      <span>
+                        {labelOf(o.key)}
+                        {AUTO_REV_KEYS.includes(o.key) && <small>自動</small>}
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        enterKeyHint="next"
+                        data-undo="1"
+                        value={o.inputValue}
+                        placeholder={o.estimate > 0 ? `約${o.estimate}` : "0"}
+                        aria-label={`${labelOf(o.key)} 訂單數`}
+                        onFocus={() => { editSessionRef.current += 1; }}
+                        onChange={(e) => setOrderOverride(o.key, e.target.value)}
+                        onKeyDown={phoneNextInput}
+                      />
+                      <b>{aov ? `$${num(aov)}` : "—"}</b>
+                    </div>
+                  );
+                })}
+              </div>
+              {phoneAutoNotice}
+              {phoneLine("平均一天", `${avgDailyOrdersAllChannels} 單`)}
+              {hasEstimatedOrders && <p className="ph-note">「約」是用營收 ÷ 10,000 估的，填了單數就會換成真的。</p>}
+            </>
+          )
+        )}
+        {phoneFold(
+          "goal",
+          "年度目標與 LINE 摘要",
+          projectedAnnual > 0 ? `預估全年 ${money(projectedAnnual)}` : "還沒有營收資料",
+          () => (
+            <>
+              {phoneLine("年度目標", money(annualTarget), "去年同期 ×（1＋成長率）")}
+              {phoneLine(gapToAnnual <= 0 ? "已超過目標" : "離目標還差", money(Math.abs(gapToAnnual)), null, gapToAnnual <= 0 ? "up" : "")}
+              {remainingCapacity > 0 &&
+                phoneLine(
+                  lastFiscalMonth ? "每天要做" : "每個月要做",
+                  money(lastFiscalMonth ? needDailyAnnual : needMonthly),
+                  lastFiscalMonth ? `剩 ${runningRemainDays} 天` : `剩 ${remainLabel}，目前每月 ${money(avgMonthly)}`
+                )}
+              {annualTarget > 0 && ytd > 0 &&
+                phoneLine(
+                  "預估全年",
+                  money(projectedAnnual),
+                  projectedAnnual >= annualTarget
+                    ? `比目標多 ${money(projectedAnnual - annualTarget)}`
+                    : `比目標少 ${money(annualTarget - projectedAnnual)}`,
+                  projectedAnnual >= annualTarget ? "up" : "down"
+                )}
+              <label className="ph-line ph-rate">
+                <span>目標成長率</span>
+                <input type="text" inputMode="decimal" value={targetGrowthRate} onChange={(e) => changeGrowthRate(e.target.value)} aria-label="目標成長率（百分比）" />
+                <b>%</b>
+              </label>
+              <h3>貼 LINE 用的摘要</h3>
+              <p className="ph-brief">{execBrief}</p>
+              <button type="button" className="ph-btn wide" onClick={copyBrief}>
+                <Copy size={18} />
+                {briefCopied ? "已複製 ✓" : "複製摘要"}
+              </button>
+            </>
+          )
+        )}
+        <p className="ph-foot">新增通路、匯出、備份請用電腦打開。</p>
+        {syncState === "error" && (
+          <div className="ph-err" role="alert">
+            <span>剛才打的還沒存到雲端</span>
+            <button type="button" className="ph-btn" onClick={retrySync}>重試</button>
+          </div>
+        )}
+      </main>
+    );
+  };
+
   return (
     <>
       <style>{`
@@ -5481,6 +6294,7 @@ function Dashboard() {
       `}</style>
 
       <div className="app" data-theme={theme}>
+        {isPhone ? renderPhone() : (
         <main className="container">
           {/* ── TOPBAR ── */}
           <div className="topbar">
@@ -5713,102 +6527,7 @@ function Dashboard() {
                           副作用是滑鼠點一下長條（跳月份）圖就拿到焦點，提示框從此卡在圖上，滑鼠移開也不消失，
                           要點別的地方才會收掉。這張圖每個月的數字在月份頁籤、右邊的統計卡與下方表格都有，
                           所以關掉，回到「滑鼠移上去才出現、移開就消失」。recharts 2 沒有這個預設，加了也無害 */}
-                      <ComposedChart
-                        data={deferredTrendData}
-                        barCategoryGap={28}
-                        accessibilityLayer={false}
-                      >
-                        <CartesianGrid
-                          vertical={false}
-                          stroke={tc.border}
-                          strokeDasharray="3 6"
-                        />
-                        <XAxis
-                          dataKey="month"
-                          tickLine={false}
-                          axisLine={false}
-                          tick={{
-                            fill: tc.textDim,
-                            fontSize: 11,
-                            fontFamily: "'DM Mono', monospace",
-                          }}
-                        />
-                        <YAxis
-                          tickFormatter={(v) =>
-                            Math.round(Number(v) / 10000) + "萬"
-                          }
-                          tickLine={false}
-                          axisLine={false}
-                          tick={{
-                            fill: tc.textDim,
-                            fontSize: 11,
-                            fontFamily: "'DM Mono', monospace",
-                          }}
-                        />
-                        <Tooltip
-                          content={
-                            <TooltipCard
-                              runningMonth={runningMonthTab}
-                              runningYoY={runningTrendCompare?.yoy ?? null}
-                              runningLastYear={
-                                runningTrendCompare?.lastYearSamePeriod ?? null
-                              }
-                              runningDays={runningElapsed}
-                            />
-                          }
-                          cursor={{ fill: tc.goldGlow }}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="lastYear"
-                          stroke={tc.textDim}
-                          strokeWidth={1.5}
-                          dot={{ r: 2, fill: tc.textDim }}
-                          activeDot={{ r: 3.5 }}
-                        />
-                        <Line
-                          type="monotone"
-                          dataKey="target"
-                          stroke={tc.goldDim}
-                          strokeWidth={1.2}
-                          dot={false}
-                          strokeDasharray="4 4"
-                        />
-                        {/* 只有長條本身可點擊跳月（避免整張圖誤觸）；
-                            目前檢視的月份以全彩＋描邊突顯，其餘降透明度 */}
-                        <Bar
-                          dataKey="actual"
-                          fill={
-                            trendChannel === "all"
-                              ? tc.gold
-                              : colorOf(trendChannel, 0, theme)
-                          }
-                          radius={[6, 6, 0, 0]}
-                          barSize={26}
-                          cursor="pointer"
-                          onClick={(d) => {
-                            if (d && d.month) loadMonth(d.month);
-                          }}
-                        >
-                          {deferredTrendData.map((entry) => {
-                            const isRun = entry.month === runningMonthTab;
-                            const isAct = entry.month === activeMonth;
-                            return (
-                              <Cell
-                                key={entry.month}
-                                // 進行中月份：半透明＋虛線框＝「這根還沒長完」，
-                                // 避免月中被誤讀成衰退
-                                // 進行中且正在檢視（每天開頁的預設）：保留較高不透明度＋虛線框；
-                                // 進行中但沒在看：降到 0.45 當背景
-                                fillOpacity={isRun ? (isAct ? 0.8 : 0.45) : isAct ? 1 : 0.55}
-                                stroke={isRun || isAct ? tc.gold : "none"}
-                                strokeWidth={isAct ? 1.5 : isRun ? 1.2 : 0}
-                                strokeDasharray={isRun ? "4 3" : undefined}
-                              />
-                            );
-                          })}
-                        </Bar>
-                      </ComposedChart>
+                      {trendChart(false)}
                     </ResponsiveContainer>
                   </div>
                 </div>
@@ -7248,6 +7967,7 @@ function Dashboard() {
             </div>
           </section>
         </main>
+        )}
       </div>
     </>
   );
