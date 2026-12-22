@@ -1694,6 +1694,26 @@ function useIsPhone() {
   return is;
 }
 
+// 較窄的電腦視窗（1100–1719px）：跟樣式表裡縮 --u／--t 的那一段同一個範圍，改一邊要改兩邊
+const DENSE_QUERY = "(min-width: 1100px) and (max-width: 1719px)";
+function useIsDense() {
+  const [is, setIs] = useState(() => {
+    try {
+      return window.matchMedia(DENSE_QUERY).matches;
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    const m = window.matchMedia(DENSE_QUERY);
+    const on = () => setIs(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return is;
+}
+
 const PHONE_CSS = `
   .ph { padding: 12px 12px calc(28px + env(safe-area-inset-bottom)); max-width: 600px; margin: 0 auto; font-size: 16px; line-height: 1.5; color: var(--text-primary); display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
   .ph h1 { font-size: 22px; font-weight: 900; letter-spacing: -.02em; line-height: 1.3; }
@@ -2227,6 +2247,7 @@ function Dashboard() {
   const [trendChannel, setTrendChannel] = useState("all");
   // 手機版專用的畫面狀態（哪一天點開、哪幾塊展開），不存檔
   const isPhone = useIsPhone();
+  const isDense = useIsDense();
   const [phoneDay, setPhoneDay] = useState(null);
   const [phoneAllDays, setPhoneAllDays] = useState(false);
   const [phoneAllCh, setPhoneAllCh] = useState(false);
@@ -4102,7 +4123,7 @@ function Dashboard() {
   const trendChart = (phone) => (
       <ComposedChart
         data={deferredTrendData}
-        barCategoryGap={phone ? 6 : 28}
+        barCategoryGap={phone ? 6 : isDense ? "20%" : 28}
         accessibilityLayer={false}
       >
         <CartesianGrid
@@ -4113,7 +4134,7 @@ function Dashboard() {
         <XAxis
           dataKey="month"
           // 手機 12 個月的字放大後排不下：只寫數字；最窄的手機（<360px）隔一個月寫一個，不會黏在一起
-          {...(phone ? { interval: window.innerWidth < 360 ? 1 : 0, tickFormatter: (m) => m.replace("月", "") } : {})}
+          {...(phone ? { interval: window.innerWidth < 360 ? 1 : 0, tickFormatter: (m) => m.replace("月", "") } : isDense ? { interval: 0 } : {})}
           tickLine={false}
           axisLine={false}
           tick={{
@@ -4174,7 +4195,7 @@ function Dashboard() {
               : colorOf(trendChannel, 0, theme)
           }
           radius={[6, 6, 0, 0]}
-          barSize={phone ? 16 : 34}
+          {...(isDense && !phone ? { maxBarSize: 34 } : { barSize: phone ? 16 : 34 })}
           cursor="pointer"
           onClick={(d) => {
             if (d && d.month) loadMonth(d.month);
@@ -4824,22 +4845,25 @@ function Dashboard() {
 
         .mono { font-family: 'DM Mono', 'Noto Sans TC', monospace; }
 
-        .app { min-height: 100vh; background: var(--bg-deep); }
-        .container { max-width: 1880px; margin: 0 auto; padding: 24px; }
+        /* 電腦版的尺寸單位（2026-12-22 老闆：「喜歡這樣排版 但是要縮到67%」）：--u＝間距與高度、--t＝字。
+           平常都是 1px；1100–1719px 的視窗（他的直立螢幕 1,200）在下面依寬度等比收小，排法才會跟主螢幕一樣 */
+        .app {
+          --u: 1px; --t: 1px; min-height: 100vh; background: var(--bg-deep); }
+        .container { max-width: 1880px; margin: 0 auto; padding: calc(24 * var(--u)); }
 
         /* ── Topbar ── */
         .topbar {
           display: grid;
           grid-template-columns: minmax(0,1fr) auto;
-          gap: 20px;
+          gap: calc(20 * var(--u));
           align-items: center;
-          margin-bottom: 22px;
-          padding-bottom: 20px;
+          margin-bottom: calc(22 * var(--u));
+          padding-bottom: calc(20 * var(--u));
           border-bottom: 1px solid var(--border);
         }
         .page-title {
           margin: 0;
-          font-size: 38px;
+          font-size: max(12px, calc(38 * var(--t)));
           font-weight: 900;
           letter-spacing: -0.04em;
           color: var(--text-primary);
@@ -4848,7 +4872,7 @@ function Dashboard() {
         .topbar-right {
           display: flex;
           align-items: center;
-          gap: 12px;
+          gap: calc(12 * var(--u));
           flex-wrap: wrap;
           justify-content: flex-end;
         }
@@ -4858,12 +4882,12 @@ function Dashboard() {
         .selector-box {
           background: var(--bg-surface);
           border: 1px solid var(--border);
-          border-radius: 12px;
-          padding: 0 14px;
-          min-width: 0; display: flex; align-items: center; gap: 10px; }
+          border-radius: calc(12 * var(--u));
+          padding: 0 calc(14 * var(--u));
+          min-width: 0; display: flex; align-items: center; gap: calc(10 * var(--u)); }
         .selector-label {
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px;
+          font-size: max(12px, calc(15 * var(--t)));
           font-weight: 700;
           text-transform: none;
           letter-spacing: 0;
@@ -4874,7 +4898,7 @@ function Dashboard() {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          gap: 10px;
+          gap: calc(10 * var(--u));
         }
         .selector-row select {
           border: none;
@@ -4883,7 +4907,7 @@ function Dashboard() {
           font-weight: 700;
           color: var(--gold);
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          cursor: pointer; height: 48px; font-size: 19px; }
+          cursor: pointer; height: max(32px, calc(48 * var(--u))); font-size: max(12px, calc(19 * var(--t))); }
         .selector-row select option {
           background: var(--bg-surface);
           color: var(--text-primary);
@@ -4893,15 +4917,15 @@ function Dashboard() {
         .sync-badge {
           display: inline-flex;
           align-items: center;
-          gap: 7px;
-          border-radius: 8px;
+          gap: calc(7 * var(--u));
+          border-radius: calc(8 * var(--u));
           border: 1px solid var(--border);
-          padding: 8px 14px;
+          padding: calc(8 * var(--u)) calc(14 * var(--u));
           font-family: 'DM Mono', monospace;
-          font-size: 15px;
+          font-size: max(12px, calc(15 * var(--t)));
           font-weight: 600;
           background: var(--bg-surface);
-          min-height: 50px;
+          min-height: max(32px, calc(50 * var(--u)));
         }
         /* 原本 opacity:.5 → 淺色 2.1:1、深色 2.6:1，時間幾乎讀不到。
            改用字重區分主次（狀態 600、時間 400），顏色不再打折 */
@@ -4915,21 +4939,21 @@ function Dashboard() {
         @keyframes spin { to { transform: rotate(360deg); } }
 
         /* ── Grid layouts ── */
-        .grid-3 { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 16px; margin-bottom: 20px; }
-        .grid-main { display: grid; grid-template-columns: minmax(0,1fr) minmax(520px,600px); gap: 20px; margin-bottom: 20px; align-items: stretch; }
-        .grid-2 { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; margin-bottom: 20px; }
+        .grid-3 { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: calc(16 * var(--u)); margin-bottom: calc(20 * var(--u)); }
+        .grid-main { display: grid; grid-template-columns: minmax(0,1fr) minmax(calc(520 * var(--u)),calc(600 * var(--u))); gap: calc(20 * var(--u)); margin-bottom: calc(20 * var(--u)); align-items: stretch; }
+        .grid-2 { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: calc(20 * var(--u)); margin-bottom: calc(20 * var(--u)); }
 
         /* ── Card ── */
         .card {
           background: var(--bg-surface);
           border: 1px solid var(--border);
-          border-radius: 16px;
+          border-radius: calc(16 * var(--u));
           box-shadow: var(--shadow-card);
         }
 
         /* ── KPI Card ── */
         .kpi-card {
-          padding: 22px 24px;
+          padding: calc(22 * var(--u)) calc(24 * var(--u));
           min-height: 0;
           position: relative;
           overflow: hidden;
@@ -4944,20 +4968,20 @@ function Dashboard() {
         .kpi-card.primary::before { background: var(--gold); }
         .kpi-card.soft::before { background: var(--green); }
         .kpi-card.neutral::before { background: var(--gold-dim); }
-        .kpi-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+        .kpi-head { display: flex; align-items: center; gap: calc(12 * var(--u)); margin-bottom: calc(14 * var(--u)); }
         .icon-box {
-          width: 42px; height: 42px;
+          width: max(32px, calc(42 * var(--u))); height: max(32px, calc(42 * var(--u)));
           display: flex; align-items: center; justify-content: center;
           background: var(--bg-elevated);
           color: var(--gold);
-          border-radius: 10px;
+          border-radius: calc(10 * var(--u));
           border: 1px solid var(--border);
         }
-        .kpi-title { font-size: 18px; font-weight: 700; color: var(--text-secondary); }
-        .kpi-helper { font-size: 15px; color: var(--text-dim); margin-top: 2px; font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; }
+        .kpi-title { font-size: max(12px, calc(18 * var(--t))); font-weight: 700; color: var(--text-secondary); }
+        .kpi-helper { font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); margin-top: 2px; font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; }
         .kpi-value {
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 50px; line-height: .95;
+          font-size: max(12px, calc(50 * var(--t))); line-height: .95;
           font-weight: 800;
           letter-spacing: -0.04em;
           color: var(--text-primary);
@@ -4965,10 +4989,10 @@ function Dashboard() {
         .kpi-card.soft .kpi-value { color: var(--green); }
         .kpi-card.neutral .kpi-value { color: var(--gold); }
         .kpi-delta {
-          margin-top: 14px;
+          margin-top: calc(14 * var(--u));
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 18px; font-weight: 700;
-          display: inline-flex; align-items: center; gap: 6px;
+          font-size: max(12px, calc(18 * var(--t))); font-weight: 700;
+          display: inline-flex; align-items: center; gap: calc(6 * var(--u));
         }
         .kpi-delta.green { color: var(--green); }
         .kpi-delta.red { color: var(--red); }
@@ -4976,53 +5000,53 @@ function Dashboard() {
         .kpi-delta.muted { color: var(--text-dim); }
 
         /* ── Section Card ── */
-        .section-card { padding: 24px; min-width: 0; }
-        .section-header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
-        .section-title-row { display: flex; align-items: center; gap: 8px; color: var(--gold); }
-        .section-title-row h2 { margin: 0; font-size: 20px; font-weight: 800; color: var(--text-primary); }
-        .section-header p { margin: 5px 0 0; font-size: 15px; color: var(--text-dim); font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; }
+        .section-card { padding: calc(24 * var(--u)); min-width: 0; }
+        .section-header { display: flex; justify-content: space-between; gap: calc(16 * var(--u)); align-items: flex-start; margin-bottom: calc(16 * var(--u)); }
+        .section-title-row { display: flex; align-items: center; gap: calc(8 * var(--u)); color: var(--gold); }
+        .section-title-row h2 { margin: 0; font-size: max(12px, calc(20 * var(--t))); font-weight: 800; color: var(--text-primary); }
+        .section-header p { margin: calc(5 * var(--u)) 0 0; font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; }
 
         /* 自動/手動欄位標示與提醒 */
         .auto-chip {
           display: inline-block;
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 14px; font-weight: 700;
+          font-size: max(12px, calc(14 * var(--t))); font-weight: 700;
           letter-spacing: 0;
           color: var(--text-dim);
           border: 1px solid var(--border-bright);
-          border-radius: 5px;
-          padding: 0 6px;
-          margin-left: 6px;
+          border-radius: calc(5 * var(--u));
+          padding: 0 calc(6 * var(--u));
+          margin-left: calc(6 * var(--u));
           vertical-align: 2px;
         }
         .auto-chip.manual { color: var(--gold); border-color: var(--gold-dim); }
         .auto-warn {
-          display: flex; align-items: center; gap: 10px;
+          display: flex; align-items: center; gap: calc(10 * var(--u));
           border: 1px solid rgba(251,191,36,0.35);
           background: rgba(251,191,36,0.08);
-          border-radius: 10px;
-          padding: 10px 14px;
-          margin-bottom: 10px;
-          font-size: 16px; color: var(--text-secondary);
+          border-radius: calc(10 * var(--u));
+          padding: calc(10 * var(--u)) calc(14 * var(--u));
+          margin-bottom: calc(10 * var(--u));
+          font-size: max(12px, calc(16 * var(--t))); color: var(--text-secondary);
           line-height: 1.6;
         }
         .auto-warn button {
           margin-left: auto; border: 1px solid var(--border);
-          background: var(--bg-surface); border-radius: 6px;
-          padding: 9px 14px; cursor: pointer; color: var(--text-primary);
-          font-size: 15px; flex: 0 0 auto; white-space: nowrap;
+          background: var(--bg-surface); border-radius: calc(6 * var(--u));
+          padding: calc(9 * var(--u)) calc(14 * var(--u)); cursor: pointer; color: var(--text-primary);
+          font-size: max(12px, calc(15 * var(--t))); flex: 0 0 auto; white-space: nowrap;
         }
         .sync-retry {
           border: none; background: none; cursor: pointer;
-          color: inherit; font: inherit; font-size: 16px;
-          text-decoration: underline; padding: 0 6px; min-height: 40px; margin: -8px 0; }
+          color: inherit; font: inherit; font-size: max(12px, calc(16 * var(--t)));
+          text-decoration: underline; padding: 0 calc(6 * var(--u)); min-height: calc(40 * var(--u)); margin: calc(-8 * var(--u)) 0; }
 
         .chip {
-          display: inline-flex; align-items: center; gap: 7px;
-          border-radius: 8px; border: 1px solid var(--border);
+          display: inline-flex; align-items: center; gap: calc(7 * var(--u));
+          border-radius: calc(8 * var(--u)); border: 1px solid var(--border);
           background: var(--bg-elevated);
-          padding: 8px 12px; font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 16px; font-weight: 700; color: var(--gold);
+          padding: calc(8 * var(--u)) calc(12 * var(--u)); font-family: 'DM Mono', 'Noto Sans TC', monospace;
+          font-size: max(12px, calc(16 * var(--t))); font-weight: 700; color: var(--gold);
           /* 不折行（原本只有手機層有）：旁邊的通路下拉寬度跟著最長的通路名稱走，
              名稱一長，601px 上下這顆就被擠成一個字一行的直書 */
           white-space: nowrap;
@@ -5033,14 +5057,14 @@ function Dashboard() {
            右側統計卡欄以 space-between 分散、最後一張貼齊卡底 */
         .trend-card { display: flex; flex-direction: column; }
         .trend-card .trend-layout { flex: 1 1 auto; }
-        .trend-layout { display: grid; grid-template-columns: minmax(0,1fr) 290px; gap: 20px; min-width: 0; }
+        .trend-layout { display: grid; grid-template-columns: minmax(0,1fr) calc(290 * var(--u)); gap: calc(20 * var(--u)); min-width: 0; }
         .trend-chart-col { display: flex; flex-direction: column; min-width: 0; }
         .tab-btn {
-          border: 1px solid var(--border); border-radius: 8px;
-          padding: 0 14px; font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 16px; font-weight: 700; cursor: pointer;
+          border: 1px solid var(--border); border-radius: calc(8 * var(--u));
+          padding: 0 calc(14 * var(--u)); font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
+          font-size: max(12px, calc(16 * var(--t))); font-weight: 700; cursor: pointer;
           background: var(--bg-elevated); color: var(--text-dim);
-          transition: .16s ease; white-space: nowrap; flex: 0 0 auto; min-height: 44px; }
+          transition: .16s ease; white-space: nowrap; flex: 0 0 auto; min-height: max(32px, calc(44 * var(--u))); }
         .tab-btn:hover { background: var(--bg-hover); color: var(--text-secondary); border-color: var(--border-bright); }
         .tab-btn.active {
           background: var(--gold);
@@ -5049,17 +5073,17 @@ function Dashboard() {
         }
         .tab-dot {
           display: inline-block;
-          width: 5px; height: 5px;
+          width: calc(5 * var(--u)); height: calc(5 * var(--u));
           border-radius: 999px;
           background: currentColor;
           opacity: .85; /* 深色主題下 .5 幾乎不可見 */
-          margin-left: 5px;
+          margin-left: calc(5 * var(--u));
           vertical-align: 2px;
         }
 
-        .right-stack { display: flex; flex-direction: column; gap: 12px; justify-content: space-between; min-width: 0; }
+        .right-stack { display: flex; flex-direction: column; gap: calc(12 * var(--u)); justify-content: space-between; min-width: 0; }
         .stat-soft {
-          border-radius: 14px; padding: 16px 16px 16px 20px;
+          border-radius: calc(14 * var(--u)); padding: calc(16 * var(--u)) calc(16 * var(--u)) calc(16 * var(--u)) calc(20 * var(--u));
           border: 1px solid var(--border);
           background: var(--bg-elevated);
           min-width: 0;
@@ -5071,7 +5095,7 @@ function Dashboard() {
           position: absolute;
           left: 0; top: 0;
           width: 3px; height: 100%;
-          border-radius: 14px 0 0 14px;
+          border-radius: calc(14 * var(--u)) 0 0 calc(14 * var(--u));
           background: var(--border);
         }
         .stat-soft.accent-amber::before { background: #CDA85F; }
@@ -5080,75 +5104,75 @@ function Dashboard() {
         .stat-soft.accent-green::before { background: #7DBD96; }
         .stat-soft.green { border-color: rgba(125,189,150,0.22); }
         .stat-soft.gray { border-color: var(--border); }
-        .stat-label { display: flex; align-items: center; gap: 7px; font-size: 16px; font-weight: 700; color: var(--text-secondary); }
+        .stat-label { display: flex; align-items: center; gap: calc(7 * var(--u)); font-size: max(12px, calc(16 * var(--t))); font-weight: 700; color: var(--text-secondary); }
         .stat-value {
-          margin-top: 6px;
+          margin-top: calc(6 * var(--u));
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 28px; font-weight: 800; color: var(--text-primary);
+          font-size: max(12px, calc(28 * var(--t))); font-weight: 800; color: var(--text-primary);
           letter-spacing: -0.02em; overflow-wrap: anywhere;
         }
-        .stat-note { margin-top: 5px; font-size: 15px; color: var(--text-dim); font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; line-height: 1.5; }
+        .stat-note { margin-top: calc(5 * var(--u)); font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; line-height: 1.5; }
 
         /* ── Executive Summary ── */
         /* 右卡底部對齊：摘要卡彈性吸收多餘高度，讓目標成長/年度配速
            貼齊卡片底部（與左欄最後一張統計卡切齊） */
         .exec-card { display: flex; flex-direction: column; }
         .exec-card .exec-summary { flex: 1 1 auto; }
-        .exec-summary { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+        .exec-summary { display: flex; flex-direction: column; gap: calc(10 * var(--u)); min-width: 0; }
         .exec-summary .exec-brief { flex: 1 1 auto; }
         .exec-hero {
-          border: 1px solid var(--border); border-radius: 16px;
-          padding: 16px; background: var(--bg-elevated);
+          border: 1px solid var(--border); border-radius: calc(16 * var(--u));
+          padding: calc(16 * var(--u)); background: var(--bg-elevated);
           min-width: 0;
         }
-        .exec-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+        .exec-hero-top { display: flex; justify-content: space-between; align-items: flex-start; gap: calc(12 * var(--u)); }
         .exec-hero-value {
-          margin-top: 6px;
+          margin-top: calc(6 * var(--u));
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 38px; line-height: .95; font-weight: 800;
+          font-size: max(12px, calc(38 * var(--t))); line-height: .95; font-weight: 800;
           color: var(--gold-bright); letter-spacing: -0.03em; overflow-wrap: anywhere;
         }
         .exec-pill {
-          border-radius: 8px; padding: 6px 12px;
+          border-radius: calc(8 * var(--u)); padding: calc(6 * var(--u)) calc(12 * var(--u));
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 16px; font-weight: 700;
+          font-size: max(12px, calc(16 * var(--t))); font-weight: 700;
           border: 1px solid var(--border);
           background: var(--bg-surface); color: var(--text-dim);
         }
         .exec-pill.good { background: var(--green-dim); border-color: rgba(125,189,150,0.3); color: var(--green); }
         .exec-pill.warn { background: rgba(217,179,106,0.12); border-color: rgba(217,179,106,0.3); color: #D9B36A; }
         .exec-pill.neutral { background: var(--bg-surface); border-color: var(--border); color: var(--text-dim); }
-        .exec-hero-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin-top: 10px; }
+        .exec-hero-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: calc(8 * var(--u)); margin-top: calc(10 * var(--u)); }
         .exec-mini-stat {
           border: 1px solid var(--border); background: var(--bg-surface);
-          border-radius: 12px; padding: 10px 14px; min-width: 0;
+          border-radius: calc(12 * var(--u)); padding: calc(10 * var(--u)) calc(14 * var(--u)); min-width: 0;
         }
         .exec-mini-label {
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px; font-weight: 700; color: var(--text-dim);
+          font-size: max(12px, calc(15 * var(--t))); font-weight: 700; color: var(--text-dim);
           letter-spacing: 0; text-transform: none;
         }
         .exec-mini-value {
           margin-top: 2px;
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 20px; font-weight: 800; color: var(--text-primary);
+          font-size: max(12px, calc(20 * var(--t))); font-weight: 800; color: var(--text-primary);
           letter-spacing: -0.01em; overflow-wrap: anywhere;
         }
-        .exec-side { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; min-width: 0; }
+        .exec-side { display: grid; grid-template-columns: 1fr 1fr; gap: calc(10 * var(--u)); min-width: 0; }
         .exec-brief {
           border: 1px solid var(--border);
           background: var(--bg-surface);
-          border-radius: 16px;
-          padding: 14px 16px;
+          border-radius: calc(16 * var(--u));
+          padding: calc(14 * var(--u)) calc(16 * var(--u));
           min-width: 0;
         }
         .exec-brief-head {
           display: flex; justify-content: space-between;
-          align-items: center; gap: 10px; margin-bottom: 6px;
+          align-items: center; gap: calc(10 * var(--u)); margin-bottom: calc(6 * var(--u));
         }
-        .exec-brief-head .btn-add { padding: 0 14px; }
+        .exec-brief-head .btn-add { padding: 0 calc(14 * var(--u)); }
         .exec-brief-text {
-          font-size: 16px;
+          font-size: max(12px, calc(16 * var(--t)));
           line-height: 1.7;
           color: var(--text-secondary);
           white-space: pre-line;
@@ -5157,33 +5181,33 @@ function Dashboard() {
         .summary-box {
           background: var(--bg-elevated);
           border: 1px solid var(--border);
-          border-radius: 16px; padding: 14px 16px; min-width: 0;
+          border-radius: calc(16 * var(--u)); padding: calc(14 * var(--u)) calc(16 * var(--u)); min-width: 0;
         }
         .summary-box.light { background: var(--bg-surface); }
         .summary-label {
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px; font-weight: 700; color: var(--text-dim);
+          font-size: max(12px, calc(15 * var(--t))); font-weight: 700; color: var(--text-dim);
           letter-spacing: 0; text-transform: none;
         }
-        .summary-inline { display: flex; align-items: end; gap: 8px; margin-top: 8px; }
+        .summary-inline { display: flex; align-items: end; gap: calc(8 * var(--u)); margin-top: calc(8 * var(--u)); }
         .summary-value {
-          margin-top: 8px;
+          margin-top: calc(8 * var(--u));
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 32px; line-height: .98; font-weight: 800;
+          font-size: max(12px, calc(32 * var(--t))); line-height: .98; font-weight: 800;
           color: var(--text-primary); letter-spacing: -0.04em;
           overflow-wrap: anywhere;
         }
-        .summary-value.soft { color: var(--text-secondary); font-size: 25px; font-weight: 700; line-height: 1.02; word-break: break-word; }
-        .summary-note { margin-top: 6px; font-size: 15px; color: var(--text-dim); line-height: 1.5; }
+        .summary-value.soft { color: var(--text-secondary); font-size: max(12px, calc(25 * var(--t))); font-weight: 700; line-height: 1.02; word-break: break-word; }
+        .summary-note { margin-top: calc(6 * var(--u)); font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); line-height: 1.5; }
 
         /* ── Input ── */
         .input {
-          height: 44px; border-radius: 10px;
+          height: max(32px, calc(44 * var(--u))); border-radius: calc(10 * var(--u));
           border: 1px solid var(--border);
           background: var(--bg-deep);
-          padding: 0 12px;
+          padding: 0 calc(12 * var(--u));
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 17px; font-weight: 600;
+          font-size: max(12px, calc(17 * var(--t))); font-weight: 600;
           color: var(--text-primary);
           outline: none; width: 100%;
           transition: .16s ease; min-width: 0;
@@ -5195,15 +5219,15 @@ function Dashboard() {
         .input::placeholder { color: var(--text-dim); }
 
         /* ── Pie Layout ── */
-        .pie-layout { display: grid; grid-template-columns: 290px minmax(0,1fr); align-items: center; gap: 24px; }
-        .pie-wrap { position: relative; width: 280px; height: 280px; margin: 0 auto; }
+        .pie-layout { display: grid; grid-template-columns: calc(290 * var(--u)) minmax(0,1fr); align-items: center; gap: calc(24 * var(--u)); }
+        .pie-wrap { position: relative; width: calc(280 * var(--u)); height: calc(280 * var(--u)); margin: 0 auto; }
         .pie-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
         .pie-center .big {
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 22px; font-weight: 900; color: var(--gold); /* 17px×最長金額 ≈110px，不會溢出 124px 圓心 */
+          font-size: max(12px, calc(22 * var(--t))); font-weight: 900; color: var(--gold); /* 17px×最長金額 ≈110px，不會溢出 124px 圓心 */
           letter-spacing: -0.03em;
         }
-        .pie-center .small { margin-top: 4px; font-size: 15px; color: var(--text-dim); font-weight: 700; letter-spacing: 0; text-transform: none; }
+        .pie-center .small { margin-top: calc(4 * var(--u)); font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); font-weight: 700; letter-spacing: 0; text-transform: none; }
         /* 2026-11-13：圖表裡的 SVG 元素可以被聚焦（滑鼠點一下、或按 Tab），瀏覽器會沿著它的外框畫一個
            黑色（深色主題是白色）方框。線上跑的是 recharts 3.8：它把每一層都做成可聚焦的，所以點一下長條，
            黑框會框住「整排長條」；點圓餅則框住整個圓餅。兩張圖都沒有要用鍵盤操作的東西，焦點框一律關掉。
@@ -5218,15 +5242,15 @@ function Dashboard() {
         .pie-empty {
           position: absolute; inset: 0;
           display: flex; flex-direction: column;
-          align-items: center; justify-content: center; gap: 6px;
+          align-items: center; justify-content: center; gap: calc(6 * var(--u));
           border: 2px dashed var(--border-bright);
           border-radius: 999px;
           color: var(--text-secondary);
-          font-size: 17px; font-weight: 700;
-          text-align: center; padding: 30px;
+          font-size: max(12px, calc(17 * var(--t))); font-weight: 700;
+          text-align: center; padding: calc(30 * var(--u));
         }
         .pie-empty span {
-          font-size: 15px; font-weight: 600;
+          font-size: max(12px, calc(15 * var(--t))); font-weight: 600;
           color: var(--text-dim);
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
         }
@@ -5234,228 +5258,228 @@ function Dashboard() {
           /* 手機與平板的排名清單是兩欄格線，不橫跨的話這段說明只佔半邊、擠成七行 */
           grid-column: 1 / -1;
           border: 1px dashed var(--border-bright);
-          border-radius: 12px;
-          padding: 18px 16px;
+          border-radius: calc(12 * var(--u));
+          padding: calc(18 * var(--u)) calc(16 * var(--u));
           color: var(--text-dim);
-          font-size: 16px; line-height: 1.7;
+          font-size: max(12px, calc(16 * var(--t))); line-height: 1.7;
         }
 
-        .rank-list { display: flex; flex-direction: column; gap: 8px; }
+        .rank-list { display: flex; flex-direction: column; gap: calc(8 * var(--u)); }
         .rank-item {
-          display: flex; justify-content: space-between; align-items: center; gap: 12px;
-          padding: 12px 16px; border-radius: 12px;
+          display: flex; justify-content: space-between; align-items: center; gap: calc(12 * var(--u));
+          padding: calc(12 * var(--u)) calc(16 * var(--u)); border-radius: calc(12 * var(--u));
           background: var(--bg-elevated); border: 1px solid var(--border);
         }
-        .rank-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+        .rank-left { display: flex; align-items: center; gap: calc(10 * var(--u)); min-width: 0; }
         .rank-num {
-          width: 34px; height: 34px; border-radius: 8px;
+          width: calc(34 * var(--u)); height: calc(34 * var(--u)); border-radius: calc(8 * var(--u));
           background: var(--bg-deep);
           display: flex; align-items: center; justify-content: center;
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          color: var(--gold-dim); font-size: 15px; font-weight: 800;
+          color: var(--gold-dim); font-size: max(12px, calc(15 * var(--t))); font-weight: 800;
           border: 1px solid var(--border); flex: 0 0 auto;
         }
-        .dot { width: 12px; height: 12px; border-radius: 4px; display: inline-block; flex: 0 0 auto; }
-        .rank-name { font-weight: 700; font-size: 18px; }
+        .dot { width: calc(12 * var(--u)); height: calc(12 * var(--u)); border-radius: calc(4 * var(--u)); display: inline-block; flex: 0 0 auto; }
+        .rank-name { font-weight: 700; font-size: max(12px, calc(18 * var(--t))); }
         .rank-right { text-align: right; }
-        .rank-right .v1 { font-family: 'DM Mono', 'Noto Sans TC', monospace; font-weight: 800; color: var(--text-primary); font-size: 20px; }
-        .rank-right .v2 { font-family: 'DM Mono', 'Noto Sans TC', monospace; font-size: 15px; color: var(--text-dim); }
+        .rank-right .v1 { font-family: 'DM Mono', 'Noto Sans TC', monospace; font-weight: 800; color: var(--text-primary); font-size: max(12px, calc(20 * var(--t))); }
+        .rank-right .v2 { font-family: 'DM Mono', 'Noto Sans TC', monospace; font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); }
 
         /* ── ROAS Strip ── */
         .roas-strip {
           display: grid;
-          grid-template-columns: repeat(auto-fit,minmax(190px,1fr));
-          gap: 10px;
-          margin-bottom: 12px;
+          grid-template-columns: repeat(auto-fit,minmax(calc(190 * var(--u)),1fr));
+          gap: calc(10 * var(--u));
+          margin-bottom: calc(12 * var(--u));
         }
         .roas-box {
           border: 1px solid var(--border);
           background: var(--bg-elevated);
-          border-radius: 12px;
-          padding: 12px 14px;
+          border-radius: calc(12 * var(--u));
+          padding: calc(12 * var(--u)) calc(14 * var(--u));
           min-width: 0;
         }
         .roas-label {
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px; font-weight: 700;
+          font-size: max(12px, calc(15 * var(--t))); font-weight: 700;
           color: var(--text-dim);
           text-transform: none; letter-spacing: 0;
         }
         .roas-value {
-          margin-top: 4px;
+          margin-top: calc(4 * var(--u));
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 26px; font-weight: 800;
+          font-size: max(12px, calc(26 * var(--t))); font-weight: 800;
           color: var(--gold);
           letter-spacing: -0.02em;
           overflow-wrap: anywhere;
         }
         .roas-note {
           margin-top: 3px;
-          font-size: 14px;
+          font-size: max(12px, calc(14 * var(--t)));
           color: var(--text-dim);
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; line-height: 1.5; }
         .roas-value.good { color: var(--green); }
         .roas-value.bad { color: var(--red); }
 
         /* ── Cost List ── */
-        .cost-list { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit,minmax(380px,1fr)); }
-        .cost-item { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
-        .cost-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 10px; }
-        .cost-title { font-weight: 800; color: var(--text-primary); font-size: 17px; }
-        .cost-sub { font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; font-size: 15px; color: var(--text-dim); margin-top: 3px; }
-        .inline-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+        .cost-list { display: grid; gap: calc(10 * var(--u)); grid-template-columns: repeat(auto-fit,minmax(calc(380 * var(--u)),1fr)); }
+        .cost-item { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: calc(14 * var(--u)); padding: calc(14 * var(--u)); }
+        .cost-head { display: flex; justify-content: space-between; gap: calc(12 * var(--u)); align-items: center; margin-bottom: calc(10 * var(--u)); }
+        .cost-title { font-weight: 800; color: var(--text-primary); font-size: max(12px, calc(17 * var(--t))); }
+        .cost-sub { font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); margin-top: 3px; }
+        .inline-actions { display: flex; align-items: center; gap: calc(6 * var(--u)); flex: 0 0 auto; }
         .icon-btn {
           border: 1px solid var(--border);
           background: var(--bg-surface);
           color: var(--text-dim);
-          border-radius: 8px; padding: 12px; cursor: pointer;
+          border-radius: calc(8 * var(--u)); padding: calc(12 * var(--u)); cursor: pointer;
           transition: .16s ease; flex: 0 0 auto;
         }
         .icon-btn:hover { background: var(--red-dim); color: var(--red); border-color: rgba(239,68,68,0.3); }
-        .progress { height: 8px; background: var(--bg-deep); border-radius: 999px; overflow: hidden; }
+        .progress { height: calc(8 * var(--u)); background: var(--bg-deep); border-radius: 999px; overflow: hidden; }
         .progress > div { height: 100%; background: var(--gold-dim); border-radius: 999px; transition: width .3s ease; }
 
         /* ── Big Table Section ── */
         .big-table-card { overflow: hidden; }
         .big-header {
           display: grid; grid-template-columns: minmax(0,1fr) auto;
-          gap: 20px; align-items: start;
-          padding: 24px; border-bottom: 1px solid var(--border);
+          gap: calc(20 * var(--u)); align-items: start;
+          padding: calc(24 * var(--u)); border-bottom: 1px solid var(--border);
         }
-        .big-header-title { display: flex; align-items: center; gap: 10px; }
+        .big-header-title { display: flex; align-items: center; gap: calc(10 * var(--u)); }
         .big-header-title h2 {
           margin: 0;
-          font-size: 28px; font-weight: 900; letter-spacing: -0.03em;
+          font-size: max(12px, calc(28 * var(--t))); font-weight: 900; letter-spacing: -0.03em;
         }
-        .big-header-note { margin-top: 5px; font-size: 15px; color: var(--text-dim); font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; }
-        .big-header-right { text-align: right; min-width: 300px; }
+        .big-header-note { margin-top: calc(5 * var(--u)); font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; }
+        .big-header-right { text-align: right; min-width: calc(300 * var(--u)); }
         .big-revenue {
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 40px; font-weight: 800;
-          color: var(--green); margin-top: 6px;
+          font-size: max(12px, calc(40 * var(--t))); font-weight: 800;
+          color: var(--green); margin-top: calc(6 * var(--u));
           letter-spacing: -0.03em;
         }
         .header-actions {
           display: flex;
-          gap: 6px;
+          gap: calc(6 * var(--u));
           justify-content: flex-end;
           flex-wrap: wrap;
-          margin-bottom: 8px;
+          margin-bottom: calc(8 * var(--u));
         }
 
-        .work-grid { display: grid; grid-template-columns: 390px minmax(0,1fr); gap: 24px; padding: 24px; }
+        .work-grid { display: grid; grid-template-columns: calc(390 * var(--u)) minmax(0,1fr); gap: calc(24 * var(--u)); padding: calc(24 * var(--u)); }
         /* 左欄（廣告投放＋訂單管理）。原本寫在 inline style，平板層要改排法才搬進來 */
-        .work-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+        .work-side { display: flex; flex-direction: column; gap: calc(14 * var(--u)); min-width: 0; }
 
         /* ── Sidebar ── */
         .sidebar-box {
           border: 1px solid var(--border);
-          border-radius: 16px; background: var(--bg-elevated);
-          padding: 16px;
+          border-radius: calc(16 * var(--u)); background: var(--bg-elevated);
+          padding: calc(16 * var(--u));
         }
         .sidebar-box.white { background: var(--bg-surface); }
-        .sidebar-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
-        .sidebar-title { display: flex; align-items: center; gap: 7px; font-size: 18px; font-weight: 800; color: var(--text-secondary); }
+        .sidebar-head { display: flex; justify-content: space-between; align-items: center; gap: calc(10 * var(--u)); margin-bottom: calc(12 * var(--u)); }
+        .sidebar-title { display: flex; align-items: center; gap: calc(7 * var(--u)); font-size: max(12px, calc(18 * var(--t))); font-weight: 800; color: var(--text-secondary); }
         .small-chip {
           border: 1px solid var(--border);
           background: var(--bg-deep);
           color: var(--gold);
-          border-radius: 8px; padding: 5px 10px;
+          border-radius: calc(8 * var(--u)); padding: calc(5 * var(--u)) calc(10 * var(--u));
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 16px; font-weight: 700;
+          font-size: max(12px, calc(16 * var(--t))); font-weight: 700;
         }
-        .ad-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(160px,1fr)); gap: 10px; }
+        .ad-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(calc(160 * var(--u)),1fr)); gap: calc(10 * var(--u)); }
         .mini-card {
           background: var(--bg-surface);
           border: 1px solid var(--border);
-          border-radius: 12px; padding: 10px; min-width: 0;
+          border-radius: calc(12 * var(--u)); padding: calc(10 * var(--u)); min-width: 0;
         }
-        .mini-label { font-size: 16px; font-weight: 700; color: var(--text-dim); margin-bottom: 5px; text-transform: none; letter-spacing: 0; }
-        .mini-row { display: flex; align-items: center; gap: 5px; }
+        .mini-label { font-size: max(12px, calc(16 * var(--t))); font-weight: 700; color: var(--text-dim); margin-bottom: calc(5 * var(--u)); text-transform: none; letter-spacing: 0; }
+        .mini-row { display: flex; align-items: center; gap: calc(5 * var(--u)); }
         /* 側欄廣告費那格只有 80px 寬，左右內距各 12px 時只放得下 6 個字元；
            月廣告費破十萬（103,422＝7 個字元）尾數就被切掉一點。內距收成 8px，放得下 7 個字元 */
-        .mini-row .input { padding: 0 8px; }
+        .mini-row .input { padding: 0 calc(8 * var(--u)); }
 
         .btn-add {
           border: 1px solid var(--border);
           background: var(--bg-surface);
           color: var(--gold);
-          border-radius: 8px; padding: 0 14px;
+          border-radius: calc(8 * var(--u)); padding: 0 calc(14 * var(--u));
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 16px; font-weight: 700;
-          display: inline-flex; align-items: center; gap: 5px;
-          cursor: pointer; transition: .16s ease; flex: 0 0 auto; min-height: 44px; }
+          font-size: max(12px, calc(16 * var(--t))); font-weight: 700;
+          display: inline-flex; align-items: center; gap: calc(5 * var(--u));
+          cursor: pointer; transition: .16s ease; flex: 0 0 auto; min-height: max(32px, calc(44 * var(--u))); }
         .btn-add:hover { background: var(--gold-glow); border-color: var(--gold-dim); }
         .btn-add:disabled { opacity: .35; cursor: not-allowed; }
         .btn-add:disabled:hover { background: var(--bg-surface); border-color: var(--border); }
 
-        .orders-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; }
+        .orders-head { display: flex; justify-content: space-between; align-items: center; gap: calc(10 * var(--u)); margin-bottom: calc(14 * var(--u)); }
         /* 每一列都是獨立的 grid：欄寬若讓內容決定（fr 的下限是內容寬、最後一欄 auto），
            各列會各算各的——表頭最後一欄是空的（0px）、資料列是 28px，「ORDERS／AOV」
            兩個欄名就比底下的格子偏右 10–20px；客單價位數多的那列又比別列寬 3px。
            改成固定比例＋最後一欄定寬，表頭與每一列才會對在同一條線上（2026-11-13） */
         .orders-table-head, .order-row {
           display: grid;
-          grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr) 44px;
-          gap: 8px; align-items: center;
+          grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr) calc(44 * var(--u));
+          gap: calc(8 * var(--u)); align-items: center;
         }
         .orders-table-head {
-          border-top: 1px solid var(--border); padding-top: 14px;
+          border-top: 1px solid var(--border); padding-top: calc(14 * var(--u));
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px; text-transform: none;
+          font-size: max(12px, calc(15 * var(--t))); text-transform: none;
           letter-spacing: 0; color: var(--text-dim); font-weight: 700;
         }
-        .order-list { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-        .order-row .channel-name { font-size: 16px; font-weight: 800; color: var(--text-secondary); min-width: 0; }
+        .order-list { display: flex; flex-direction: column; gap: calc(8 * var(--u)); margin-top: calc(8 * var(--u)); }
+        .order-row .channel-name { font-size: max(12px, calc(16 * var(--t))); font-weight: 800; color: var(--text-secondary); min-width: 0; }
         .fixed-badge {
-          width: 44px; height: 36px; border-radius: 8px;
+          width: calc(44 * var(--u)); height: max(32px, calc(36 * var(--u))); border-radius: calc(8 * var(--u));
           background: var(--bg-deep);
           border: 1px solid var(--border);
           display: flex; align-items: center; justify-content: center;
           /* 內容是中文「固定」：等寬字型沒有中文字，會掉到系統等寬中文字型而變寬、折成兩行 */
           font-family: 'Noto Sans TC', sans-serif;
-          font-size: 14px; color: var(--text-dim); font-weight: 700;
+          font-size: max(12px, calc(14 * var(--t))); color: var(--text-dim); font-weight: 700;
           white-space: nowrap; cursor: default;
         }
 
         .orders-stats {
           display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
-          gap: 10px; border-top: 1px solid var(--border);
-          padding-top: 14px; margin-top: 14px;
+          gap: calc(10 * var(--u)); border-top: 1px solid var(--border);
+          padding-top: calc(14 * var(--u)); margin-top: calc(14 * var(--u));
         }
         .stat-box {
           border: 1px solid var(--border);
           background: var(--bg-deep);
-          border-radius: 14px; padding: 12px 14px; min-width: 0;
+          border-radius: calc(14 * var(--u)); padding: calc(12 * var(--u)) calc(14 * var(--u)); min-width: 0;
         }
         .stat-box .s1 {
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px; font-weight: 700; color: var(--text-dim);
+          font-size: max(12px, calc(15 * var(--t))); font-weight: 700; color: var(--text-dim);
           text-transform: none; letter-spacing: 0;
         }
         .stat-box .s2 {
-          margin-top: 5px;
+          margin-top: calc(5 * var(--u));
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 27px; font-weight: 800; color: var(--gold);
+          font-size: max(12px, calc(27 * var(--t))); font-weight: 800; color: var(--gold);
           letter-spacing: -0.02em; overflow-wrap: anywhere;
         }
 
         /* ── Toolbar ── */
-        .toolbar { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 14px; flex-wrap: wrap; }
+        .toolbar { display: flex; justify-content: space-between; gap: calc(12 * var(--u)); align-items: center; margin-bottom: calc(14 * var(--u)); flex-wrap: wrap; }
         .toolbar-left {
-          display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+          display: flex; flex-wrap: wrap; align-items: center; gap: calc(6 * var(--u));
           overflow-x: visible; overflow-y: visible;
           scrollbar-width: none; min-width: 0;
         }
         .toolbar-left::-webkit-scrollbar { display: none; }
         .field-box {
-          display: flex; align-items: center; gap: 6px;
+          display: flex; align-items: center; gap: calc(6 * var(--u));
           border: 1px solid var(--border);
           background: var(--bg-elevated);
-          border-radius: 10px; padding: 0 12px; flex: 0 0 auto; min-height: 44px; }
+          border-radius: calc(10 * var(--u)); padding: 0 calc(12 * var(--u)); flex: 0 0 auto; min-height: max(32px, calc(44 * var(--u))); }
         .field-box span {
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px; font-weight: 700; color: var(--text-dim);
+          font-size: max(12px, calc(15 * var(--t))); font-weight: 700; color: var(--text-dim);
         }
         .field-box select, .field-box input { border: none; outline: none; background: transparent; color: var(--text-primary); }
         /* 2026-11-13：裡面的下拉／輸入框自己的 outline 被拿掉了，原本聚焦完全沒有提示——
@@ -5468,7 +5492,7 @@ function Dashboard() {
         }
         .field-box select {
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-weight: 700; color: var(--gold); cursor: pointer; font-size: 17px; height: 42px; }
+          font-weight: 700; color: var(--gold); cursor: pointer; font-size: max(12px, calc(17 * var(--t))); height: max(32px, calc(42 * var(--u))); }
         .field-box select option { background: var(--bg-surface); color: var(--text-primary); }
         /* 旁邊已經有自繪箭頭（ChevronDown）的下拉：拿掉瀏覽器原生的那顆，否則一個選單兩個箭頭
            （原本只在手機層處理，桌機一直是雙箭頭，2026-11-13 改成全寬度一致）。
@@ -5488,26 +5512,26 @@ function Dashboard() {
            字型晚一步載入或瀏覽器進位不同就會切掉尾巴（手機上看過顯示成「20」）。
            下限＝4 碼＋6px 餘裕＋上面那 24px 右內距 */
         .field-box select:has(+ svg) { min-width: calc(4ch + 30px); }
-        .field-box input { min-width: 110px; font-family: 'DM Mono', 'Noto Sans TC', monospace; font-size: 16px; height: 42px; }
+        .field-box input { min-width: calc(110 * var(--u)); font-family: 'DM Mono', 'Noto Sans TC', monospace; font-size: max(12px, calc(16 * var(--t))); height: max(32px, calc(42 * var(--u))); }
         .field-box input::placeholder { color: var(--text-dim); }
 
         /* ── Day-range bar ── */
         .range-bar {
-          display: flex; flex-wrap: wrap; gap: 8px;
-          align-items: center; margin-bottom: 12px;
+          display: flex; flex-wrap: wrap; gap: calc(8 * var(--u));
+          align-items: center; margin-bottom: calc(12 * var(--u));
         }
-        .range-bar .tab-btn { padding: 0 16px; }
+        .range-bar .tab-btn { padding: 0 calc(16 * var(--u)); }
         .range-compare {
           margin-left: auto;
-          display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+          display: flex; flex-wrap: wrap; gap: calc(6 * var(--u)); align-items: center;
         }
         .range-chip {
-          display: inline-flex; align-items: center; gap: 6px;
-          border: 1px solid var(--border); border-radius: 8px;
+          display: inline-flex; align-items: center; gap: calc(6 * var(--u));
+          border: 1px solid var(--border); border-radius: calc(8 * var(--u));
           background: var(--bg-elevated);
-          padding: 8px 12px;
+          padding: calc(8 * var(--u)) calc(12 * var(--u));
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 16px; font-weight: 700; color: var(--text-secondary);
+          font-size: max(12px, calc(16 * var(--t))); font-weight: 700; color: var(--text-secondary);
         }
         .range-chip strong { color: var(--text-primary); font-weight: 800; }
         .range-chip .up { color: var(--green); }
@@ -5515,8 +5539,8 @@ function Dashboard() {
         /* ── Weekday badge ── */
         .weekday-badge {
           display: inline-block;
-          margin-left: 6px;
-          font-size: 15px;
+          margin-left: calc(6 * var(--u));
+          font-size: max(12px, calc(15 * var(--t)));
           font-weight: 700;
           color: var(--text-dim);
         }
@@ -5527,23 +5551,23 @@ function Dashboard() {
 
         /* ── Table ── */
         .table-wrap {
-          overflow: hidden; border-radius: 14px;
+          overflow: hidden; border-radius: calc(14 * var(--u));
           border: 1px solid var(--border);
           background: var(--bg-deep);
         }
-        .table-scroll { max-height: 820px; overflow: auto; }
+        .table-scroll { max-height: calc(820 * var(--u)); overflow: auto; }
         .table-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
         .table-scroll::-webkit-scrollbar-track { background: var(--bg-deep); }
         .table-scroll::-webkit-scrollbar-thumb { background: var(--border-bright); border-radius: 999px; }
 
-        table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 18px; }
+        table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: max(12px, calc(18 * var(--t))); }
         thead th {
           position: sticky; top: 0; z-index: 2;
           background: var(--bg-elevated);
           border-bottom: 1px solid var(--border);
-          padding: 13px 10px; text-align: center;
+          padding: calc(13 * var(--u)) calc(10 * var(--u)); text-align: center;
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-weight: 700; font-size: 16px;
+          font-weight: 700; font-size: max(12px, calc(16 * var(--t)));
           color: var(--text-dim);
           text-transform: none;
           letter-spacing: 0;
@@ -5551,19 +5575,19 @@ function Dashboard() {
         }
         tbody td {
           border-bottom: 1px solid var(--table-border);
-          padding: 5px 6px;
+          padding: calc(5 * var(--u)) calc(6 * var(--u));
         }
         tbody tr:hover { background: var(--bg-hover); }
         /* 搜尋無結果的說明列：靠左（表格在窄螢幕會橫向捲，置中會跑到畫面外） */
         tbody td.table-empty {
-          padding: 26px 14px; text-align: left;
-          color: var(--text-dim); font-size: 16px;
+          padding: calc(26 * var(--u)) calc(14 * var(--u)); text-align: left;
+          color: var(--text-dim); font-size: max(12px, calc(16 * var(--t)));
         }
         .sticky-left {
           position: sticky; left: 0; z-index: 1;
           background: var(--bg-deep);
           text-align: left;
-          padding-left: 14px;
+          padding-left: calc(14 * var(--u));
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
           font-weight: 800; color: var(--text-dim);
           white-space: nowrap;
@@ -5593,13 +5617,13 @@ function Dashboard() {
            18px＝左右內距 16＋邊框 2。表格真的放不下就在自己的捲動區橫向捲，不切數字。
            手機層有自己的固定寬度（min-width:0 會蓋掉這條） */
         .cell-input {
-          min-width: calc(var(--min-ch, 0) * 1ch + 18px);
-          width: 100%; height: 44px; border-radius: 8px;
+          min-width: calc(var(--min-ch, 0) * 1ch + 2px + 16 * var(--u));
+          width: 100%; height: max(32px, calc(44 * var(--u))); border-radius: calc(8 * var(--u));
           border: 1px solid var(--border);
           background: var(--bg-surface);
-          padding: 0 8px; text-align: right;
+          padding: 0 calc(8 * var(--u)); text-align: right;
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-weight: 700; font-size: 18px;
+          font-weight: 700; font-size: max(12px, calc(18 * var(--t)));
           color: var(--text-primary);
           outline: none; transition: .16s ease;
         }
@@ -5610,10 +5634,10 @@ function Dashboard() {
         /* 小計欄三層的右緣對齊同一條線：表頭「小計」、每列數字、頁尾總額。
            原本表頭置中、數字靠右，「小計」兩個字飄在數字左邊 60px；數字又比總額多出 4px。
            右內距跟著頁尾走（桌機 14／窄桌機 8／手機 4，後兩個在各自的 media 區塊裡） */
-        thead th.th-subtotal { text-align: right; padding-right: 16px; }
+        thead th.th-subtotal { text-align: right; padding-right: calc(16 * var(--u)); }
         .subtotal {
           text-align: right;
-          padding-right: 16px;
+          padding-right: calc(16 * var(--u));
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
           font-weight: 800; color: var(--text-primary);
         }
@@ -5625,7 +5649,7 @@ function Dashboard() {
           position: sticky; bottom: 0; z-index: 2;
           background: var(--bg-elevated);
           border-top: 2px solid var(--gold-dim);
-          padding: 14px 15px;
+          padding: calc(14 * var(--u)) calc(15 * var(--u));
           font-weight: 800;
         }
         .tfoot-row-upgraded td { background: var(--bg-elevated); }
@@ -5633,14 +5657,14 @@ function Dashboard() {
           position: sticky; left: 0; z-index: 3;
           color: var(--text-secondary); white-space: nowrap;
         }
-        .tfoot-left.upgraded { padding-top: 12px; padding-bottom: 12px; }
+        .tfoot-left.upgraded { padding-top: calc(12 * var(--u)); padding-bottom: calc(12 * var(--u)); }
         .tfoot-left-wrap { display: flex; flex-direction: column; gap: 2px; }
-        .tfoot-title { font-size: 18px; font-weight: 900; color: var(--gold); }
+        .tfoot-title { font-size: max(12px, calc(18 * var(--t))); font-weight: 900; color: var(--gold); }
         .tfoot-right { text-align: right; }
         .tfoot-right.upgraded { vertical-align: middle; }
         .tfoot-number {
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 18px; font-weight: 800;
+          font-size: max(12px, calc(18 * var(--t))); font-weight: 800;
           letter-spacing: -0.01em;
           color: var(--text-primary);
         }
@@ -5648,32 +5672,32 @@ function Dashboard() {
         /* 2026-11-13：總額格黏在表格底部，後面會有列捲過去。原本整格是半透明底＋圓角，
            後面那幾列的小計（或「—」）會透出來疊在總額數字上。格子本身維持不透明的頁尾底色，
            淡色圓角塊改畫在 ::before（z-index:-1＝在格子底色之上、文字之下） */
-        .tfoot-right.upgraded.grand-total { min-width: 150px; padding-right: 16px; }
+        .tfoot-right.upgraded.grand-total { min-width: calc(150 * var(--u)); padding-right: calc(16 * var(--u)); }
         .tfoot-right.upgraded.grand-total::before {
           content: ""; position: absolute;
           top: 0; right: 0; bottom: 0; left: 0; z-index: -1;
           background: var(--gold-glow);
-          border-radius: 10px;
+          border-radius: calc(10 * var(--u));
           pointer-events: none;
         }
         .tfoot-total-label {
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px; text-transform: none;
+          font-size: max(12px, calc(15 * var(--t))); text-transform: none;
           letter-spacing: 0; color: var(--gold-dim);
           font-weight: 700; margin-bottom: 3px;
         }
         .tfoot-total-value {
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
-          font-size: 23px; font-weight: 800;
+          font-size: max(12px, calc(23 * var(--t))); font-weight: 800;
           color: var(--gold); letter-spacing: -0.02em;
         }
 
         .footer-note {
-          margin-top: 12px;
-          display: flex; align-items: center; gap: 7px;
+          margin-top: calc(12 * var(--u));
+          display: flex; align-items: center; gap: calc(7 * var(--u));
           color: var(--text-dim);
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px;
+          font-size: max(12px, calc(15 * var(--t)));
         }
 
         /* ── Tooltip (always dark, both themes) ── */
@@ -5702,13 +5726,13 @@ function Dashboard() {
           vertical-align: 3px;
         }
         .month-start-hint {
-          display: flex; align-items: center; gap: 12px;
+          display: flex; align-items: center; gap: calc(12 * var(--u));
           border: 1px solid var(--border-bright);
           background: var(--bg-surface);
-          border-radius: 12px;
-          padding: 10px 14px;
-          margin-bottom: 14px;
-          font-size: 16px; color: var(--text-secondary);
+          border-radius: calc(12 * var(--u));
+          padding: calc(10 * var(--u)) calc(14 * var(--u));
+          margin-bottom: calc(14 * var(--u));
+          font-size: max(12px, calc(16 * var(--t))); color: var(--text-secondary);
         }
         .month-start-hint .btn-add { margin-left: auto; flex: 0 0 auto; }
 
@@ -5792,14 +5816,14 @@ function Dashboard() {
         .anomaly-badge {
           display: inline-flex;
           align-items: center;
-          gap: 4px;
+          gap: calc(4 * var(--u));
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 14px;
+          font-size: max(12px, calc(14 * var(--t)));
           font-weight: 800;
           letter-spacing: 0;
-          padding: 2px 7px;
-          border-radius: 6px;
-          margin-left: 6px;
+          padding: 2px calc(7 * var(--u));
+          border-radius: calc(6 * var(--u));
+          margin-left: calc(6 * var(--u));
           vertical-align: middle;
         }
         .anomaly-badge.spike {
@@ -5844,10 +5868,10 @@ function Dashboard() {
         /* ── 電腦版字放大（2026-12-22 老闆：「出貨KPI 新樣式不錯，字又大」「全系統幾乎都是用電腦，依照電腦為主」）──
            原本九成的字不到 14px。標準跟出貨KPI 一樣：內文 16px 起、小字最少 14px、按鈕與輸入格 44px。
            提示框手機版也在用，放大只寫在 .container（電腦版外框）底下 */
-        .icon-btn svg { display: block; width: 18px; height: 18px; }
-        .btn-add svg { width: 17px; height: 17px; }
-        .section-title-row svg, .icon-box svg { width: 20px; height: 20px; }
-        .stat-label svg, .sidebar-title svg, .container .sync-badge svg, .theme-toggle svg { width: 17px; height: 17px; }
+        .icon-btn svg { display: block; width: calc(18 * var(--u)); height: calc(18 * var(--u)); }
+        .btn-add svg { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
+        .section-title-row svg, .icon-box svg { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
+        .stat-label svg, .sidebar-title svg, .container .sync-badge svg, .theme-toggle svg { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
         .container .tooltip-card { min-width: 300px; font-size: 16px; }
         .container .tooltip-running { font-size: 14px; }
         .container .sync-badge { font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif; }
@@ -5857,7 +5881,7 @@ function Dashboard() {
         .container .yoy-pos, .container .yoy-neg { font-size: 18px; }
 
         /* ── Responsive ── */
-        @media (max-width: 1280px) {
+        @media (max-width: 1099px) {
           .grid-3, .grid-main, .grid-2, .work-grid, .trend-layout, .pie-layout, .exec-summary, .topbar, .big-header { grid-template-columns: 1fr; }
           .exec-side { grid-template-columns: 1fr 1fr; }
           .topbar-right { justify-content: flex-start; }
@@ -5881,14 +5905,14 @@ function Dashboard() {
         .theme-toggle {
           display: flex;
           align-items: center;
-          gap: 8px;
+          gap: calc(8 * var(--u));
           border: 1px solid var(--border);
           background: var(--bg-surface);
           border-radius: 12px;
-          padding: 6px 12px;
+          padding: calc(6 * var(--u)) calc(12 * var(--u));
           cursor: pointer;
           transition: .2s ease;
-          min-height: 50px;
+          min-height: max(32px, calc(50 * var(--u)));
           color: var(--gold);
         }
         .theme-toggle:hover {
@@ -5927,7 +5951,7 @@ function Dashboard() {
         }
         .toggle-label {
           font-family: 'DM Sans', 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: 15px;
+          font-size: max(12px, calc(15 * var(--t)));
           font-weight: 700;
           color: var(--text-dim);
           user-select: none;
@@ -5986,15 +6010,15 @@ function Dashboard() {
         [data-theme="dark"] .recharts-text { fill: #A6A49B !important; font-family: 'DM Mono', monospace !important; }
         [data-theme="light"] .recharts-text { fill: #64646B !important; font-family: 'DM Mono', monospace !important; }
 
-        .container .recharts-text { font-family: 'DM Mono', 'Noto Sans TC', monospace !important; }
+        .container .recharts-text { font-family: 'DM Mono', 'Noto Sans TC', monospace !important; font-size: max(12px, calc(16 * var(--t))) !important; }
 
-        /* ── 平板／半寬視窗（601–1280px）── 2026-11-13
-           上面 ≤1280 的規則把每個區塊都壓成單欄，但 600px 以上其實放得下多欄：
+        /* ── 平板／半寬視窗（601–1099px）── 2026-11-13
+           上面 ≤1099 的規則把每個區塊都壓成單欄，但 600px 以上其實放得下多欄：
            1024px 時整頁 6,108px 高（1440px 只有 2,910px），三張 KPI、四張統計卡、
            七列通路排名全部一張佔一整行，要捲兩倍的距離才看得到每日表格。
-           這一層只把「量過放得下」的區塊排回多欄。每一段都同時有下限（≥601）與上限（≤1280）
-           ——手機（≤600）與桌機（≥1281）一條規則都不受影響（wr_app_css_check.mjs 會擋）。 */
-        @media (min-width: 601px) and (max-width: 1280px) {
+           這一層只把「量過放得下」的區塊排回多欄。每一段都同時有下限（≥601）與上限（≤1099）
+           ——手機（≤600）與桌機（≥1100）一條規則都不受影響（wr_app_css_check.mjs 會擋）。 */
+        @media (min-width: 601px) and (max-width: 1099px) {
           /* 趨勢圖下方四張統計卡：先 2×2（≥901 再排成一列四張） */
           .right-stack {
             display: grid;
@@ -6003,10 +6027,10 @@ function Dashboard() {
           }
           /* 營收結構：甜甜圈在左、通路排名在右（原本上下疊，光這塊就 689px） */
           .pie-layout { grid-template-columns: 290px minmax(0, 1fr); }
-          /* 每日表格先，廣告投放與訂單管理排在表格下面（2026-12-22，跟中寬視窗一致） */
+          /* 每日表格先，廣告投放與訂單管理排在表格下面（2026-12-22） */
           .work-side { order: 2; }
           .work-grid { reading-flow: grid-order; }
-          /* 九欄表格在 1,000px 以上要整張放得下（老闆的直立螢幕寬 1,200）：字 16px、內距收一點，數字才不會被切掉 */
+          /* 九欄表格在 1,000px 以上要整張放得下：字 16px、內距收一點，數字才不會被切掉 */
           table { font-size: 16px; }
           thead th { font-size: 15px; padding: 13px 5px; }
           tbody td { padding: 5px 3px; }
@@ -6028,7 +6052,7 @@ function Dashboard() {
              年度＋月份綁成一組，要換行就兩顆一起換 */
           .selector-group { display: flex; gap: 12px; flex: 0 0 auto; }
         }
-        @media (min-width: 761px) and (max-width: 1280px) {
+        @media (min-width: 761px) and (max-width: 1099px) {
           /* 廣告投放與訂單管理並排（原本上下疊 916px）。761px 起每欄 ≥325px，
              比桌機的側欄（310px）還寬，內容照桌機的排法放得下 */
           .work-side {
@@ -6037,10 +6061,10 @@ function Dashboard() {
             align-items: start;
           }
         }
-        @media (min-width: 901px) and (max-width: 1280px) {
+        @media (min-width: 901px) and (max-width: 1099px) {
           /* KPI 三張一排。卡寬 269–395px、內寬 225–351px；
              最長的「$25,069,309」11 碼在 42px 要 277px，所以字級跟著視窗寬縮
-             （901 → 28.8px、1280 → 41px，接上桌機的 42px） */
+             （901 → 30.6px、1099 → 37.4px） */
           .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
           .kpi-value { font-size: clamp(28px, 3.4vw, 44px); }
           /* 統計卡四張一排；每張內寬最窄 161px，24px 的「-$1,949,427」要 158px 太貼，收到 22px */
@@ -6054,25 +6078,64 @@ function Dashboard() {
           }
         }
 
-        /* ── 中寬視窗（1281–1700px）── 2026-12-22 電腦版字放大
-           字放大後，左側欄（廣告投放、訂單管理）跟九欄表格並排要 1,700px 以上才放得下（量過數字最多的五月：1,620 還差 66px）。
-           這段寬度改成：表格先、佔滿整行，廣告投放與訂單管理並排放在表格下面。
-           （原本 1281–1340 縮表格內距的那一段，表格佔滿整行後用不到，已拿掉） */
-        @media (min-width: 1281px) and (max-width: 1700px) {
-          .grid-main { grid-template-columns: minmax(0,1fr) 480px; }
-          /* 圖表佔滿寬（十二個月的字才排得下），四張統計卡改成圖表下面 2×2 */
-          .trend-layout { grid-template-columns: minmax(0, 1fr); }
-          .right-stack { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-          /* 甜甜圈在上、通路排名在下，不然右邊的行銷成本比較高，這張卡下面會空一大塊 */
-          .pie-layout { grid-template-columns: minmax(0, 1fr); }
-          .work-grid { grid-template-columns: minmax(0, 1fr); }
-          .work-side {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            align-items: start;
-            order: 2;
-          }
-          .work-grid { reading-flow: grid-order; }
+        /* ── 較窄的電腦視窗（1100–1719px）── 2026-12-22 老闆看直立螢幕（寬 1,200）：
+           「喜歡這樣排版 但是要縮到67% 因為字變大了」。原本這段寬度會把每一區疊成一欄、廣告與訂單掉到表格下面，
+           要縮到 67% 才會變回左右並排。改成排法跟主螢幕完全一樣，只把間距（--u）和字（--t）依寬度收小；
+           字收得比間距少，1,200 寬時表格數字 14px（縮到 67% 看是 12px），最小 12px。
+           1720px 以上兩個都是 1px＝主螢幕畫面不變 */
+        @media (min-width: 1100px) and (max-width: 1719px) {
+          .app { --u: calc(0.0613vw - 0.054px); --t: calc(0.0383vw + 0.341px); }
+          /* ── 每日表格：九欄加日期、小計要整張放得下（數字最多的是 5 月）──
+             省的是格子之間的空隙，數字維持 14px；要量就用「有捲軸」的瀏覽器量，整頁捲軸會吃掉 15px */
+          .table-scroll { max-height: calc(980 * var(--u)); }
+          table, .cell-input, .tfoot-number { font-size: max(12px, calc(17.5 * var(--t))); }
+          .cell-input { padding: 0 calc(7 * var(--u)) 0 2px; min-width: calc(var(--min-ch, 0) * 1ch + 4px + 7 * var(--u)); }
+          thead th { padding-left: 2px; padding-right: 2px; }
+          tbody td { padding-left: 2px; padding-right: 2px; }
+          tfoot td { padding-left: 2px; padding-right: calc(10 * var(--u)); }
+          .sticky-left, thead th.sticky-left, .tfoot-left { padding-left: calc(12 * var(--u)); }
+          thead th.th-subtotal, .subtotal, .tfoot-right.upgraded.grand-total { padding-right: calc(12 * var(--u)); }
+          /* 還沒有數字的月份這格只剩「0」，沒有下限的話「合計」兩個字會被擠成直的 */
+          .tfoot-right.upgraded.grand-total { min-width: calc(120 * var(--u)); padding-left: 5px; }
+          .tfoot-total-label { white-space: nowrap; }
+          .weekday-badge { margin-left: 4px; }
+          .anomaly-badge { margin-left: 4px; padding: 1px 4px; gap: 2px; }
+          thead .auto-chip { margin-left: 3px; padding: 0 4px; }
+          /* 十二個月份鈕＋搜尋日期要同一行 */
+          .toolbar { gap: 6px; }
+          .toolbar-left { gap: 4px; }
+          .toolbar .tab-btn { padding: 0 calc(11 * var(--u)); }
+          .toolbar .field-box { padding: 0 calc(10 * var(--u)); }
+          .field-box input { min-width: 84px; width: 84px; }
+          /* ── 廣告費輸入格：月廣告費破十萬（103,422）也要看得到最後一位 ── */
+          .grid-2 { grid-template-columns: minmax(0, 0.93fr) minmax(0, 1.07fr); }
+          .cost-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .cost-list .input { width: calc(108 * var(--u)) !important; padding: 0 4px; }
+          .mini-card { padding-left: calc(7 * var(--u)); padding-right: calc(7 * var(--u)); }
+          .mini-row { gap: 3px; }
+          .mini-row .input { padding: 0 4px; }
+          /* 「固定」兩個字要放得下，也跟下面的刪除鈕一樣寬 */
+          .orders-table-head, .order-row { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr) max(34px, calc(44 * var(--u))); }
+          .fixed-badge { width: max(34px, calc(44 * var(--u))); }
+          /* ── 圖表 ── 右邊「目標與摘要」比較高，圖跟著長一點；再高第一屏就看不到月份字 */
+          .trend-chart-box { max-height: calc(600 * var(--u)) !important; }
+          .pie-center .big { font-size: max(12px, calc(22 * var(--u))); }
+          /* 提示框要跟著縮：圖變窄後，照原本 300px 寬會蓋住正在指的那根長條 */
+          .container .tooltip-card { min-width: calc(290 * var(--u)); padding: calc(18 * var(--u)) calc(20 * var(--u)); font-size: max(12px, calc(16 * var(--t))); }
+          .container .tooltip-month { font-size: calc(22 * var(--t)); margin-bottom: calc(14 * var(--u)); padding-bottom: calc(12 * var(--u)); }
+          .container .tooltip-label, .container .tooltip-yoy-box { font-size: max(12px, calc(16 * var(--t))); }
+          .container .tooltip-yoy-box { padding: calc(10 * var(--u)) calc(14 * var(--u)); }
+          .container .tooltip-val, .container .yoy-pos, .container .yoy-neg { font-size: calc(18 * var(--t)); }
+          .container .tooltip-running { font-size: 12px; }
+          /* ── 放得下的地方字不要縮那麼多 ── */
+          .kpi-helper, .container .sync-badge, .toggle-label, .section-header p { font-size: max(13.5px, calc(15 * var(--t))); }
+          .kpi-delta { font-size: max(16px, calc(18 * var(--t))); }
+          /* 說明小字：不要只剩一兩個字掉到下一行 */
+          .stat-note, .roas-note, .summary-note { text-wrap: balance; }
+          .roas-box { padding-left: calc(8 * var(--u)); padding-right: calc(8 * var(--u)); }
+          .summary-box { padding-left: calc(12 * var(--u)); padding-right: calc(12 * var(--u)); }
+          /* 存不進雲端時的「重試」要好按 */
+          .container .sync-badge .sync-retry { min-height: 30px; padding-left: 10px; padding-right: 10px; }
         }
 
         /* ── 手機（≤600px）── 老闆 2026-09-04 指定：「手機不需要的可以省略、
@@ -6179,7 +6242,7 @@ function Dashboard() {
           .summary-value { font-size: 22px; }
           .summary-value.soft { font-size: 17px; }
           /* 趨勢圖右側那四張統計卡（達標配速／本月風險／預估落點／與目標差額）：
-             桌機是 230px 窄欄，≤1280 變全寬直排 → 手機上四張全寬卡疊起來近 600px 高。
+             桌機是 230px 窄欄，≤1099 變全寬直排 → 手機上四張全寬卡疊起來近 600px 高。
              改成兩欄格狀，字級縮到仍放得下最長金額（-$2,320,806 在 18px 約 119px＜欄寬 137px） */
           .right-stack {
             display: grid;
@@ -6472,7 +6535,7 @@ function Dashboard() {
                   }
                 right={
                   <div
-                    style={{ display: "flex", alignItems: "center", gap: 8 }}
+                    style={{ display: "flex", alignItems: "center", gap: "calc(8 * var(--u))" }}
                   >
                     <div className="field-box">
                       <span>通路</span>
@@ -6502,9 +6565,9 @@ function Dashboard() {
                     className="trend-chart-box"
                     style={{
                       flex: 1,
-                      minHeight: 380,
-                      maxHeight: 520,
-                      marginTop: 4,
+                      minHeight: "calc(380 * var(--u))",
+                      maxHeight: "calc(520 * var(--u))",
+                      marginTop: "calc(4 * var(--u))",
                     }}
                   >
                     <ResponsiveContainer width="100%" height="100%">
@@ -6732,15 +6795,15 @@ function Dashboard() {
                         className="input"
                         aria-label="目標成長率（百分比）"
                         style={{
-                          width: 110,
+                          width: "calc(110 * var(--u))",
                           textAlign: "right",
-                          fontSize: 26,
+                          fontSize: "max(12px, calc(26 * var(--t)))",
                           fontWeight: 800,
                         }}
                       />
                       <span
                         style={{
-                          paddingBottom: 4,
+                          paddingBottom: "calc(4 * var(--u))",
                           color: "var(--gold-dim)",
                           fontWeight: 800,
                           fontFamily: "'DM Mono', 'Noto Sans TC', monospace",
@@ -6756,7 +6819,7 @@ function Dashboard() {
                   <div className="summary-box light">
                     <div
                       className="summary-label"
-                      style={{ display: "flex", alignItems: "center", gap: 5 }}
+                      style={{ display: "flex", alignItems: "center", gap: "calc(5 * var(--u))" }}
                     >
                       <Zap size={12} />
                       年度配速
@@ -6819,11 +6882,11 @@ function Dashboard() {
                         data={deferredDonutData}
                         dataKey="value"
                         nameKey="name"
-                        innerRadius={78}
-                        outerRadius={110}
+                        innerRadius={isDense ? "57.78%" : 78}
+                        outerRadius={isDense ? "81.48%" : 110}
                         paddingAngle={2}
                         stroke={tc.bgDeep}
-                        strokeWidth={3}
+                        strokeWidth={isDense ? 1.5 : 3}
                         rootTabIndex={-1}
                       >
                         {deferredDonutData.map((entry) => (
@@ -6856,7 +6919,7 @@ function Dashboard() {
                           style={{
                             display: "flex",
                             alignItems: "center",
-                            gap: 7,
+                            gap: "calc(7 * var(--u))",
                           }}
                         >
                           <span
@@ -6890,7 +6953,7 @@ function Dashboard() {
                   <div
                     style={{
                       fontFamily: "'DM Mono', 'Noto Sans TC', monospace",
-                      fontSize: 28,
+                      fontSize: "max(12px, calc(28 * var(--t)))",
                       fontWeight: 800,
                       color: "var(--gold)",
                     }}
@@ -7036,7 +7099,7 @@ function Dashboard() {
                               inputMode="numeric"
                               className="input"
                               data-undo="1"
-                              style={{ width: 124, textAlign: "right" }}
+                              style={{ width: "calc(124 * var(--u))", textAlign: "right" }}
                               value={displayCell(value, `adc-${key}`)}
                               aria-label={`${labelOf(key)} 廣告費用`}
                               onChange={(e) =>
@@ -7160,7 +7223,7 @@ function Dashboard() {
                 <div
                   style={{
                     fontFamily: "'DM Mono', 'Noto Sans TC', monospace",
-                    fontSize: 17,
+                    fontSize: "max(12px, calc(17 * var(--t)))",
                     color: "var(--text-dim)",
                     fontWeight: 700,
                   }}
@@ -7228,7 +7291,7 @@ function Dashboard() {
                   </div>
                   <div
                     className="desk-only"
-                    style={{ marginTop: 10, display: "flex", gap: 6 }}
+                    style={{ marginTop: "calc(10 * var(--u))", display: "flex", gap: "calc(6 * var(--u))" }}
                   >
                     <input
                       value={newAdChannel}
@@ -7335,14 +7398,14 @@ function Dashboard() {
                                 border: "1px solid var(--border)",
                                 background: "var(--bg-deep)",
                                 borderRadius: 8,
-                                padding: "9px 4px",
+                                padding: "calc(9 * var(--u)) calc(4 * var(--u))",
                                 textAlign: "center",
                                 fontFamily: "'DM Mono', 'Noto Sans TC', monospace",
                                 fontWeight: 800,
                                 color: aov
                                   ? "var(--text-secondary)"
                                   : "var(--text-dim)",
-                                fontSize: 16,
+                                fontSize: "max(12px, calc(16 * var(--t)))",
                               }}
                             >
                               {aov ? `$${num(aov)}` : "—"}
@@ -7390,8 +7453,8 @@ function Dashboard() {
                   {hasEstimatedOrders && (
                     <div
                       style={{
-                        marginTop: 10,
-                        fontSize: 14,
+                        marginTop: "calc(10 * var(--u))",
+                        fontSize: "max(12px, calc(14 * var(--t)))",
                         lineHeight: 1.5,
                         color: "var(--text-dim)",
                       }}
@@ -7402,11 +7465,11 @@ function Dashboard() {
                   <div
                     className="desk-only"
                     style={{
-                      marginTop: 14,
-                      paddingTop: 14,
+                      marginTop: "calc(14 * var(--u))",
+                      paddingTop: "calc(14 * var(--u))",
                       borderTop: "1px solid var(--border)",
                       display: "flex",
-                      gap: 6,
+                      gap: "calc(6 * var(--u))",
                     }}
                   >
                     <input
@@ -7510,9 +7573,9 @@ function Dashboard() {
                           border: "none",
                           color: "var(--text-dim)",
                           cursor: "pointer",
-                          padding: "11px 12px",
-                          margin: "0 -12px 0 0",
-                          fontSize: 18,
+                          padding: "calc(11 * var(--u)) calc(12 * var(--u))",
+                          margin: "0 calc(-12 * var(--u)) 0 0",
+                          fontSize: "max(12px, calc(18 * var(--t)))",
                           fontWeight: 800,
                           lineHeight: 1,
                         }}
@@ -7693,9 +7756,9 @@ function Dashboard() {
                 {search && (
                   <div
                     style={{
-                      marginBottom: 8,
+                      marginBottom: "calc(8 * var(--u))",
                       fontFamily: "'DM Mono', 'Noto Sans TC', monospace",
-                      fontSize: 16,
+                      fontSize: "max(12px, calc(16 * var(--t)))",
                       color: "var(--text-dim)",
                       fontWeight: 600,
                     }}
@@ -7940,7 +8003,7 @@ function Dashboard() {
                     <button
                       type="button"
                       className="btn-add"
-                      style={{ marginLeft: 8 }}
+                      style={{ marginLeft: "calc(8 * var(--u))" }}
                       onClick={retrySync}
                     >
                       重試同步
