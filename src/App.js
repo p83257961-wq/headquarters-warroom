@@ -5388,7 +5388,7 @@ function Dashboard() {
           font-family: 'DM Mono', 'Noto Sans TC', monospace;
           font-size: max(12px, calc(16 * var(--t))); font-weight: 700;
         }
-        .ad-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(calc(160 * var(--u)),1fr)); gap: calc(10 * var(--u)); }
+        .spend-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(calc(160 * var(--u)),1fr)); gap: calc(10 * var(--u)); }
         .mini-card {
           background: var(--bg-surface);
           border: 1px solid var(--border);
@@ -6303,7 +6303,7 @@ function Dashboard() {
           .header-actions { margin-bottom: 0; }
           .work-grid { padding: 12px; gap: 12px; }
           /* 廣告投放改兩欄（垃圾桶已藏起來，寬度夠）：整塊高度砍半 */
-          .ad-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+          .spend-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
           /* 對照 chip 原本一片佔一行（六行）：縮字級與內距讓它們並排 */
           .range-compare { margin-left: 0; gap: 5px; }
           .range-chip { font-size: 10px; padding: 4px 7px; gap: 4px; }
@@ -7247,7 +7247,7 @@ function Dashboard() {
                       {money(roasStats.totalSpend)}
                     </span>
                   </div>
-                  <div className="ad-grid">
+                  <div className="spend-grid">
                     {adSpendEntries.map(([key, value]) => (
                       <div key={key} className="mini-card">
                         <div className="mini-label">
