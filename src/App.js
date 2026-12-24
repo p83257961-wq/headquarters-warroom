@@ -5,6 +5,7 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { flushSync } from "react-dom";
 import {
   CalendarDays,
   ChevronDown,
@@ -1927,7 +1928,6 @@ const PHONE_CSS = `
   .ph-form input::placeholder { color: var(--text-dim); }
   /* 系統每天會填的格子淡底，要自己打的（和今天）白底 */
   .ph-form input.auto:not(:focus) { background: var(--bg-elevated); border-color: transparent; }
-  .ph-form-end { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
   .ph-ch { display: grid; grid-template-columns: minmax(0,1fr) auto 62px; align-items: baseline; gap: 2px 8px; padding: 9px 0 7px; }
   .ph-ch span { font-size: 17px; font-weight: 700; overflow-wrap: anywhere; }
@@ -1967,8 +1967,20 @@ const PHONE_CSS = `
   .ph-foot { padding: 4px 0; font-size: 15px; color: var(--text-dim); text-align: center; }
 
   .ph-w { font-style: normal; }
+  .ph-lag { font-size: 16px; line-height: 1.4; color: var(--text-secondary); }
+  /* 多了「少在…」那行，這張卡的間距收緊一點，整頁不變長 */
+  .ph-hero .ph-big { margin-top: 2px; }
+  .ph-hero .ph-yoy { margin-top: 0; }
+  .ph-hero .ph-goal, .ph-hero .ph-two { margin-top: 8px; }
+  .ph-hero .ph-note { margin-top: 5px; }
+  .ph-top h1 { flex: 1; }
+  .ph-fill { flex: 0 0 auto; padding: 8px 13px; white-space: nowrap; }
+  .ph-form-nav { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) 72px; gap: 8px; }
+  .ph-form-nav .ph-sync { grid-column: 1 / -1; }
+  .ph-form-nav .ph-btn { padding: 8px 4px; }
+  .ph-btn:disabled { opacity: .4; cursor: default; }
   .ph-note.ph-w { font-size: clamp(14.5px, 4.1vw, 16px); }
-  @media (max-width: 350px) { .ph-w { display: none; } }
+  @media (max-width: 350px) { .ph-w { display: none; } .ph h1 { font-size: 20px; } }
   /* 小螢幕（320–350px）：四格排一列，左右鈕與內距收一點，年份才不會被箭頭蓋住 */
   @media (max-width: 350px) {
     .ph-month { grid-template-columns: 44px minmax(0,1.45fr) minmax(0,1fr) 44px; gap: 6px; }
@@ -2398,13 +2410,16 @@ function Dashboard() {
   const isPhone = useIsPhone();
   const isDense = useIsDense();
   const [phoneDay, setPhoneDay] = useState(null);
+  const phoneJumpRef = useRef(null);
   const [phoneAllDays, setPhoneAllDays] = useState(false);
   const [phoneAllCh, setPhoneAllCh] = useState(false);
   const [phoneOpen, setPhoneOpen] = useState({});
   const phoneRangeSetRef = useRef(false);
   useEffect(() => {
-    setPhoneDay(null);
-    setPhoneAllDays(false);
+    // 換月份時通常把打開的那天收起來；從「填今天／前一天」跳過來的就打開要去的那天
+    setPhoneDay(phoneJumpRef.current?.day ?? null);
+    setPhoneAllDays(!!phoneJumpRef.current?.all);
+    phoneJumpRef.current = null;
   }, [activeYear, activeMonth]);
   const [targetGrowthRate, setTargetGrowthRate] = useState(() => {
     try {
@@ -4759,41 +4774,52 @@ function Dashboard() {
       rowTotal(row, currentChannels) > 0
   ).length;
 
-  // 訂單數：未填寫時以「營收 ÷ 10,000」推估（以 placeholder 呈現，不冒充實際值），
-  // 列表顯示與總計使用同一套邏輯。客單價（AOV）的分子用 ratioTotals（至昨日），
-  // 與 bot 寫的單數同窗口
+  // 訂單數：沒填就寫「未填」，也不算進總單數（2026-12-24 老闆；以前用「營收 ÷ 10,000」估，
+  // MOMO 賣了好幾天卻寫約 2 單，看了不可信）。營收和單數都算到昨天，跟自動寫的單數同一段日子。
+  // 出貨KPI 帶入單量是另一支腳本（kpi_month_feed.py），沒填的仍照舊估，不受這裡影響
   const orderInfos = currentChannels.map((key) => {
     const amount = totals[key] || 0;
     const ratioAmount = ratioTotals[key] || 0;
     const ov = monthData.orderOverrides?.[key];
     const hasOverride = ov !== undefined && String(ov).trim() !== "";
-    // 推估也用至昨日的營收，跟客單價分子同窗口（否則今天手 key 會出現「≈1 單・AOV $0」）
-    // 有營收就至少 1 單：小通路單月只有幾千元（例 pinkoi 4,595）四捨五入會變 0，
-    // 畫面變成「有營收、0 單」（2026-11-13）
-    const estimate =
-      ratioAmount > 0 ? Math.max(Math.round(ratioAmount / 10000), 1) : 0;
     return {
       key,
       amount,
       ratioAmount,
       hasOverride,
-      estimate,
-      count: hasOverride ? n(ov) : estimate,
+      missing: !hasOverride && ratioAmount > 0,
+      count: hasOverride ? n(ov) : 0,
       inputValue: hasOverride ? String(ov) : "",
     };
   });
   const totalOrdersAllChannels = orderInfos.reduce((s, o) => s + o.count, 0);
-  const hasEstimatedOrders = orderInfos.some(
-    (o) => !o.hasOverride && o.count > 0
-  );
+  const missingOrders = orderInfos.filter((o) => o.missing).map((o) => labelOf(o.key));
+  const missingOrdersText = !missingOrders.length
+    ? ""
+    : `${missingOrders.length > 3 ? `有 ${missingOrders.length} 個通路` : missingOrders.join("、")}還沒填單數，沒算進來`.replace(/([A-Za-z])還/, "$1 還");
+  // 有賣但一格都沒填：總單數、平均都算不出來，不要寫 0
+  const ordersUnknown = totalOrdersAllChannels === 0 && missingOrders.length > 0;
+  // 沒填的通路佔營收一成以上（2025 年度以前的 POS、網店），平均就不準了，寫「—」
+  const avgUnknown =
+    orderInfos.reduce((t, o) => t + (o.missing ? o.ratioAmount : 0), 0) >= ratioTotals.total * 0.1 &&
+    missingOrders.length > 0;
 
   const avgDailyOrdersAllChannels =
-    activeDaysWithRevenue > 0
+    avgUnknown
+      ? "—"
+      : activeDaysWithRevenue > 0
       ? (totalOrdersAllChannels / activeDaysWithRevenue).toFixed(1)
       : "0.0";
   const avgOrderValueAllChannels =
-    totalOrdersAllChannels > 0
-      ? `$${num(Math.round(ratioTotals.total / totalOrdersAllChannels))}`
+    avgUnknown
+      ? "—"
+      : totalOrdersAllChannels > 0
+      ? `$${num(
+          Math.round(
+            orderInfos.reduce((t, o) => t + (o.hasOverride ? o.ratioAmount : 0), 0) /
+              totalOrdersAllChannels
+          )
+        )}`
       : "$0";
   const yoyMuted = currentRevenue === 0;
   const targetMuted = currentRevenue === 0;
@@ -4969,6 +4995,44 @@ function Dashboard() {
   // 手機原本是電腦版縮小（九成文字不到 14px、表格輸入格 38px），這裡改成另一套畫面：
   // 字 16px 起、按鈕與輸入格 48px，本月／去年同期／達標排最前面，細的收起來點了再看。
   // 只換畫面：數字、存檔、合併、自動餵數全部用上面同一套變數與函式，沒有另外算。
+  // 手機「填今天」和「前一天／後一天」。btn＝按的是前後天那顆：換過去之後按鈕留在手指下面，可以連續按；
+  // 正在打字時才把游標帶到下一天（鍵盤不會收起來），只是翻著看就不叫出鍵盤
+  const fiscalOf = (d) => String(d.getFullYear() - (d.getMonth() + 1 >= 4 ? 0 : 1));
+  const phoneGoDay = (date, btn) => {
+    const fy = fiscalOf(date);
+    const month = `${date.getMonth() + 1}月`;
+    const day = date.getDate();
+    if (!YEAR_OPTIONS.includes(fy)) return;
+    const go = btn?.dataset.go;
+    const top = btn?.getBoundingClientRect().top;
+    const typing = !btn || !!document.activeElement?.closest?.(".ph-day .ph-form input");
+    if (btn && typing) document.activeElement.blur();
+    const land = () => {
+      const box = document.querySelector(".ph-day.open");
+      if (!box) return;
+      if (go) window.scrollBy(0, box.querySelector(`[data-go="${go}"]`).getBoundingClientRect().top - top);
+      else window.scrollBy(0, box.getBoundingClientRect().top - 12);
+      const cell = typing && (box.querySelector("input:not(.auto)") || box.querySelector("input")); // 今天那列每格都要自己打
+      if (!cell) return;
+      cell.focus({ preventScroll: true });
+      const r = cell.getBoundingClientRect();
+      if (r.top < 40 || r.bottom > window.innerHeight) cell.scrollIntoView({ block: "center" });
+    };
+    if (fy === activeYear && month === activeMonth) {
+      flushSync(() => {
+        setPhoneDay(day);
+        // 要去的那天不在最近 7 天裡，就把整個月打開
+        if (!document.querySelector(`.ph-day[data-day="${day}"]`)) setPhoneAllDays(true);
+      });
+      land();
+    } else {
+      // 往後跳到下個月 1 日：不在最近 7 天裡，要把整個月打開才看得到
+      phoneJumpRef.current = { day, all: go === "1" && !(fy === fiscalOf(_today) && date.getMonth() === _today.getMonth() && _today.getDate() <= 7) };
+      setActiveYear(fy);
+      setActiveMonth(month);
+      setTimeout(land, 250);
+    }
+  };
   const phoneMonthStep = (d) => {
     const i = MONTH_TABS.indexOf(activeMonth) + d;
     const y = String(Number(activeYear) + (i < 0 ? -1 : i > 11 ? 1 : 0));
@@ -5063,6 +5127,7 @@ function Dashboard() {
       .filter((r) => r.day <= (phoneAllDays ? daysInMonth : lastDay))
       .sort((a, b) => b.day - a.day);
     const shownDays = phoneAllDays ? days : days.slice(0, 7);
+    const { calendarYear: calYear, calendarMonth: calMonth } = getCalendarYearMonth(activeYear, activeMonth);
     const shownCh = phoneAllCh ? donutData : donutData.slice(0, 3);
     // 雲端資料還沒到、這台手機也沒有上次的紀錄：先寫「讀取中」，不要拿 0 去算達標跟比較
     const waiting = !hydrated && ytd === 0 && currentRevenue === 0;
@@ -5088,11 +5153,16 @@ function Dashboard() {
       : `${activeMonth} ${money(picked.actual)}${
           trendDelta[activeMonth] == null ? "" : `，比去年${pickedCmp ? "同期" : "同月"} ${phonePct(trendDelta[activeMonth], 0)}`
         }`;
+    const lagText =
+      !waiting && currentRevenue > 0 && monthYoyBase && ["bad", "warn"].includes(monthState?.tone)
+        ? laggardText()
+        : "";
     return (
       <main className="ph">
         <style>{PHONE_CSS}</style>
         <header className="ph-top" data-zone="最上面">
           <h1>總部營收戰情室</h1>
+          <button type="button" className="ph-btn ph-fill" onClick={() => phoneGoDay(_today)}>填今天</button>
           <button
             type="button"
             className="ph-icon"
@@ -5168,6 +5238,7 @@ function Dashboard() {
               ? <>比去年{yoyWord} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b></>
               : noCompareText(currentChart.lastYear)}
           </p>
+          {lagText && <p className="ph-lag">少在{lagText}</p>}
           {!waiting && currentTarget > 0 && (
             <>
               <div className="ph-goal">
@@ -5267,7 +5338,7 @@ function Dashboard() {
             const open = phoneDay === row.day;
             const others = monthData.dynamicChannels.filter((k) => String(row[k] ?? "").trim() !== "");
             return (
-              <div key={row.day} className={`ph-day${isToday ? " today" : ""}${open ? " open" : ""}`}>
+              <div key={row.day} data-day={row.day} className={`ph-day${isToday ? " today" : ""}${open ? " open" : ""}`}>
                 <button
                   type="button"
                   className="ph-day-btn"
@@ -5324,8 +5395,24 @@ function Dashboard() {
                       );
                     })}
                     {phoneAutoNotice}
-                    <div className="ph-form-end">
+                    <div className="ph-form-nav">
                       <span className="ph-sync">{syncText}</span>
+                      {[-1, 1].map((d) => {
+                        const to = new Date(calYear, calMonth - 1, row.day + d);
+                        return (
+                          <button
+                            key={d}
+                            type="button"
+                            className="ph-btn"
+                            data-go={d}
+                            disabled={!YEAR_OPTIONS.includes(fiscalOf(to)) || (d > 0 && to > _today)}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={(e) => phoneGoDay(to, e.currentTarget)}
+                          >
+                            {d < 0 ? "前一天" : "後一天"}
+                          </button>
+                        );
+                      })}
                       <button type="button" className="ph-btn" onClick={() => setPhoneDay(null)}>收起</button>
                     </div>
                   </div>
@@ -5482,7 +5569,7 @@ function Dashboard() {
         {phoneFold(
           "orders",
           "訂單與客單價",
-          <>{`${hasEstimatedOrders ? "約 " : ""}${num(totalOrdersAllChannels)} 單，平均 ${avgOrderValueAllChannels}`}{ratioUpTo && <i className="ph-w">，{ratioUpTo}</i>}</>,
+          <>{ordersUnknown ? "還沒填單數" : `${num(totalOrdersAllChannels)} 單，${avgUnknown ? "還有通路沒填" : `平均 ${avgOrderValueAllChannels}`}`}{ratioUpTo && <i className="ph-w">，{ratioUpTo}</i>}</>,
           () => (
             <>
               <div className="ph-orders ph-form">
@@ -5502,7 +5589,7 @@ function Dashboard() {
                         data-undo="1"
                         className={AUTO_REV_KEYS.includes(o.key) ? "auto" : undefined}
                         value={cellDraft?.id === `ord-${o.key}` ? cellDraft.text : o.inputValue}
-                        placeholder={o.estimate > 0 ? `約${o.estimate}` : "0"}
+                        placeholder={o.missing ? "未填" : "0"}
                         aria-label={`${labelOf(o.key)} 訂單數`}
                         onFocus={() => { editSessionRef.current += 1; }}
                         onBlur={handleCellBlur}
@@ -5516,8 +5603,8 @@ function Dashboard() {
                 })}
               </div>
               {phoneAutoNotice}
-              {phoneLine("平均一天", `${avgDailyOrdersAllChannels} 單`)}
-              {hasEstimatedOrders && <p className="ph-note">「約」是用營收 ÷ 10,000 估的，填了單數就會換成真的。</p>}
+              {phoneLine("平均一天", avgUnknown ? "—" : `${avgDailyOrdersAllChannels} 單`)}
+              {missingOrdersText && <p className="ph-note">{missingOrdersText}。</p>}
             </>
           )
         )}
@@ -6200,12 +6287,6 @@ function Dashboard() {
         }
         .big-header-note { margin-top: calc(5 * var(--u)); font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); font-family: 'Noto Sans TC', -apple-system, sans-serif; }
         .big-header-right { text-align: right; min-width: calc(300 * var(--u)); }
-        .big-revenue {
-          font-family: 'Noto Sans TC', sans-serif;
-          font-size: max(12px, calc(40 * var(--t))); font-weight: 700;
-          color: var(--text-primary); margin-top: calc(6 * var(--u));
-          letter-spacing: 0;
-        }
         .header-actions {
           display: flex;
           gap: calc(6 * var(--u));
@@ -6740,7 +6821,6 @@ function Dashboard() {
           .kpi-value { font-size: 32px; }
           .summary-value { font-size: 24px; }
           .big-header-title h2 { font-size: 22px; }
-          .big-revenue { font-size: 28px; }
           .grid-3 { grid-template-columns: 1fr; }
           .roas-strip { grid-template-columns: repeat(2,minmax(0,1fr)); }
         }
@@ -7149,7 +7229,6 @@ function Dashboard() {
             display: flex; align-items: baseline;
             flex-wrap: wrap; gap: 4px 10px;
           }
-          .big-revenue { font-size: 24px; margin-top: 0; }
           .header-actions { margin-bottom: 0; }
           .work-grid { padding: 12px; gap: 12px; }
           /* 廣告投放改兩欄（垃圾桶已藏起來，寬度夠）：整塊高度砍半 */
@@ -8210,8 +8289,7 @@ function Dashboard() {
                       {ratioUpTo && <small>{ratioUpTo}</small>}
                     </div>
                     <span className="chip">
-                      {hasEstimatedOrders ? "≈" : ""}
-                      {totalOrdersAllChannels} 單
+                      {ordersUnknown ? "未填" : `${totalOrdersAllChannels} 單`}
                     </span>
                   </div>
                   <div className="orders-table-head">
@@ -8222,9 +8300,7 @@ function Dashboard() {
                   </div>
                   <div className="order-list">
                     {orderInfos.map((o) => {
-                      // 客單價只在「單數是真的」時才算。單數沒填時是用營收 ÷ 10,000 推估的，
-                      // 再拿營收去除它，永遠得到一萬上下的假數字（例 MOMO ≈1 單 → $11,666），
-                      // 所以推估列顯示「—」（2026-11-13）
+                      // 沒填單數就算不出客單價，寫「—」（2026-11-13）
                       const aov =
                         o.hasOverride && o.count > 0
                           ? Math.round(o.ratioAmount / o.count)
@@ -8259,9 +8335,7 @@ function Dashboard() {
                               inputMode="numeric"
                               data-undo="1"
                               value={cellDraft?.id === `ord-${o.key}` ? cellDraft.text : o.inputValue}
-                              placeholder={
-                                o.estimate > 0 ? `≈${o.estimate}` : "0"
-                              }
+                              placeholder={o.missing ? "未填" : "0"}
                               aria-label={`${labelOf(o.key)} 訂單數`}
                               onFocus={() => {
                                 editSessionRef.current += 1;
@@ -8335,16 +8409,17 @@ function Dashboard() {
                       <div className="s2">{avgOrderValueAllChannels}</div>
                     </div>
                   </div>
-                  {hasEstimatedOrders && (
+                  {missingOrdersText && (
                     <div
                       style={{
                         marginTop: "calc(10 * var(--u))",
                         fontSize: "max(12px, calc(14 * var(--t)))",
                         lineHeight: 1.5,
+                        textWrap: "balance",
                         color: "var(--text-dim)",
                       }}
                     >
-                      ※ 沒填單數的通路先用「營收 ÷ 10,000」估（至少 1 單），不算客單價
+                      ※ {missingOrdersText}
                     </div>
                   )}
                   <div
