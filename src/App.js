@@ -2341,6 +2341,69 @@ function TooltipCard({
   );
 }
 
+// 每日表格沒全露出來時，寫「還有哪幾天」，點一下捲過去。上面的寫在「日期」底下、下面的寫在總計底下，
+// 不另外佔高度。第一列停在整列之後，少了被切一半的那列當提示，會以為前面幾天不見了（2026-12-25 評審三位都提）
+function MoreDays({ tableRef, days, below }) {
+  const [text, setText] = useState("");
+  const daysRef = useRef(days);
+  const readRef = useRef(null);
+  useEffect(() => {
+    const table = tableRef.current;
+    const scroller = table?.parentElement;
+    if (!scroller) return;
+    const read = () => {
+      const list = daysRef.current;
+      const rows = table.tBodies[0]?.rows;
+      let hidden = [];
+      if (list.length > 1 && rows?.length === list.length) {
+        const top = rows[0].getBoundingClientRect().top;
+        const body = rows[rows.length - 1].getBoundingClientRect().bottom - top;
+        const row = body / rows.length;
+        const above = Math.round(scroller.scrollTop / row);
+        const shown = Math.round((scroller.clientHeight - (table.getBoundingClientRect().height - body)) / row);
+        hidden = below ? list.slice(above + shown) : list.slice(0, above);
+      }
+      const n = hidden.length;
+      const from = hidden[0];
+      const to = hidden[n - 1];
+      setText(
+        !n ? "" : `${below ? "↓" : "↑"} 還有 ${n === 1 ? `${from}日` : to - from === n - 1 ? `${from}–${to}日` : `${n} 天`}`
+      );
+    };
+    readRef.current = read;
+    read();
+    scroller.addEventListener("scroll", read, { passive: true });
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+    ro?.observe(scroller);
+    ro?.observe(table);
+    return () => {
+      readRef.current = null;
+      scroller.removeEventListener("scroll", read);
+      ro?.disconnect();
+    };
+  }, [tableRef, below]);
+  // 換月份、改日期範圍、搜尋時列會換，捲動位置不一定動
+  useEffect(() => {
+    daysRef.current = days;
+    readRef.current?.();
+  });
+  if (!text) return below ? null : <small className="th-sub" />;
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      className={`th-sub more-days${below ? " below" : ""}`}
+      title={below ? "捲到最後一天" : "捲到第一天"}
+      onClick={() => {
+        const scroller = tableRef.current?.parentElement;
+        scroller?.scrollTo({ top: below ? scroller.scrollHeight : 0, behavior: "smooth" });
+      }}
+    >
+      {text}
+    </button>
+  );
+}
+
 function SectionHeader({ icon: Icon, title, desc, right }) {
   return (
     <div className="section-header">
@@ -3665,6 +3728,11 @@ function Dashboard() {
     };
   }, [donutData, theme]);
   const deferredRing = useDeferredValue(ring);
+  // 有「小通路」時：大通路排圓環右邊，小通路在下面排成同一排（主螢幕一排最多五張、直立螢幕四張，再多才換行）。
+  // 格子切成 half × 2 欄：圓環與大通路各佔一半、小通路一張兩欄；一張太窄放不下一行字就疊成三行
+  const smallCount = isDesk ? ring.smallKeys.length : 0;
+  const half = smallCount ? Math.ceil(smallCount / Math.ceil(smallCount / (isDense ? 4 : 5))) : 1;
+  const smallStack = half > (isDense ? 2 : 3);
   // 圓環內圈：電腦版是格子的百分比、平板是 px。「小通路」那行字的位置也用它算（recharts 給的內圈是 0，不能用）
   const ringInner = isDense ? 68 : isDesk ? 73 : 78;
 
@@ -4761,6 +4829,56 @@ function Dashboard() {
     }));
   };
 
+  // 每日表格的可視高度剛好裝整數列：一打開、換月份時，表頭下面第一列不會被切掉一半（2026-12-24 老闆點頭）。
+  // 高度上限照舊寫在樣式表，這裡只往下收不到一列；每一列一樣高才成立。
+  // 列高或天數變了（換月份、視窗拖到另一台螢幕）就重新對齊到同一天；只是打字不會動到捲動
+  useEffect(() => {
+    const table = tableRef.current;
+    const scroller = table?.parentElement;
+    if (!scroller) return;
+    // 上一次的樣子：列高、天數、最上面是第幾列、是不是捲到底（預設看 1 號到今天，捲到底＝今天）。
+    // 視窗一變，瀏覽器會先把捲動量夾掉才輪到這裡，所以要自己記
+    const last = { row: 0, count: 0, first: 0, end: false };
+    const remember = () => {
+      const max = scroller.scrollHeight - scroller.clientHeight;
+      last.first = last.row ? scroller.scrollTop / last.row : 0;
+      last.end = max > 1 && scroller.scrollTop >= max - 1;
+    };
+    const fit = () => {
+      const rows = table.tBodies[0]?.rows;
+      const at = scroller.scrollTop;
+      scroller.style.maxHeight = "";
+      if (!rows?.length || scroller.scrollHeight - scroller.clientHeight <= 1) {
+        remember();
+        return;
+      }
+      const body =
+        rows[rows.length - 1].getBoundingClientRect().bottom - rows[0].getBoundingClientRect().top;
+      const fixed = table.getBoundingClientRect().height - body; // 表頭＋總計
+      const row = body / rows.length;
+      const spare = scroller.clientHeight - fixed;
+      if (spare > row) scroller.style.maxHeight = `${scroller.offsetHeight - (spare % row)}px`;
+      const sameDays = rows.length === last.count;
+      if (sameDays && last.end) scroller.scrollTop = scroller.scrollHeight;
+      else if (last.count && (!sameDays || Math.abs(row - last.row) > 0.01))
+        scroller.scrollTop = Math.round(last.first) * row;
+      else scroller.scrollTop = at;
+      last.row = row;
+      last.count = rows.length;
+      remember();
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(fit) : null;
+    ro?.observe(table);
+    scroller.addEventListener("scroll", remember, { passive: true });
+    return () => {
+      scroller.removeEventListener("scroll", remember);
+      window.removeEventListener("resize", fit);
+      ro?.disconnect();
+    };
+  }, [isPhone]);
+
   // 檢視當月時自動捲到今天附近
   useEffect(() => {
     if (!todayDay) return;
@@ -4769,10 +4887,10 @@ function Dashboard() {
       const scroller = table?.parentElement;
       const rowEl = table?.querySelector('tr[data-today="true"]');
       if (scroller && rowEl) {
-        scroller.scrollTop = Math.max(
-          0,
-          rowEl.offsetTop - scroller.clientHeight / 2
-        );
+        // 停在整列：捲動量取列高的整數倍
+        const row = rowEl.getBoundingClientRect().height;
+        const want = Math.max(0, rowEl.offsetTop - scroller.clientHeight / 2);
+        scroller.scrollTop = row ? Math.floor(want / row) * row : want;
       }
     }, 120);
     return () => clearTimeout(timer);
@@ -6429,6 +6547,20 @@ function Dashboard() {
         .has-data .rank-right { display: contents; }
         .has-data .rank-right .v2 { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 6px; }
         .has-data .rank-yoy { margin-left: 0; }
+        /* 小通路排成同一排，放在圓環跟前幾名下面（2026-12-24 老闆點頭；原本第 5 名在左下、第 6 名又跳回右邊） */
+        .pie-layout.has-small { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-template-rows: repeat(var(--donut-rows), minmax(0, 1fr)); grid-auto-rows: auto; }
+        .has-small > .pie-wrap { grid-column: 1 / span var(--half); }
+        .has-small .rank-item { grid-column: span var(--half); max-height: calc(160 * var(--u)); }
+        .has-small .rank-item.is-small { grid-column: span 2; max-height: none; min-height: calc(94 * var(--u)); }
+        .stack .rank-item.is-small { padding: calc(8 * var(--u)) calc(9 * var(--u)); }
+        .stack .is-small .rank-left { grid-column: 1 / -1; gap: calc(6 * var(--u)); }
+        .stack .is-small .rank-label { min-width: 0; }
+        .stack .is-small .rank-name { overflow-wrap: anywhere; }
+        .stack .is-small .v1 { text-align: left; }
+        .stack .is-small .rank-right .v2 { display: contents; }
+        .stack .is-small .rank-pct, .stack .is-small .rank-yoy { font-size: max(13px, calc(16 * var(--t))); color: var(--text-dim); white-space: nowrap; }
+        .stack .is-small .rank-pct { align-self: center; }
+        .stack .is-small .rank-yoy { grid-column: 1 / -1; }
 
         /* ── ROAS Strip ── */
         .roas-strip {
@@ -6889,6 +7021,10 @@ function Dashboard() {
         .month-start-hint .btn-add { margin-left: auto; flex: 0 0 auto; }
 
         .th-sub { display: block; min-height: 1.4em; font-size: max(12px, calc(14 * var(--t))); font-weight: 600; line-height: 1.4; color: var(--text-dim); white-space: nowrap; }
+        /* 點的範圍是整個格子；下面那行不佔高度，總計兩個字才不會跳 */
+        .more-days { padding: 0; border: 0; background: none; font-family: inherit; text-align: left; color: var(--text-primary); cursor: pointer; }
+        .more-days::after { content: ""; position: absolute; inset: 0; }
+        .more-days.below { margin: -4px 0 calc(-1.4em + 2px); }
         .tooltip-month {
           font-family: 'Noto Sans TC', sans-serif;
           font-size: 20px;
@@ -8045,7 +8181,7 @@ function Dashboard() {
                       }`
                 }
               />
-              <div className={`pie-layout${isDesk ? " desk" : ""}${isDesk && donutData.length ? " has-data" : ""}`} style={{ "--donut-rows": donutRows }}>
+              <div className={`pie-layout${isDesk ? " desk" : ""}${isDesk && donutData.length ? " has-data" : ""}${smallCount ? " has-small" : ""}${smallCount && smallStack ? " stack" : ""}`} style={{ "--donut-rows": smallCount ? donutData.length - smallCount : donutRows, "--half": half, "--cols": half * 2 }}>
                 <div className="pie-wrap">
                   {deferredRing.slices.length === 0 ? (
                     <div className="pie-empty">
@@ -8078,7 +8214,7 @@ function Dashboard() {
                               <text
                                 className="pie-small"
                                 x={viewBox.cx}
-                                y={viewBox.cy - 0.76 * (isDesk ? ((Math.min(viewBox.cx, viewBox.cy) - 5) * ringInner) / 100 : ringInner)}
+                                y={viewBox.cy - (isDense ? 0.7 : 0.76) * (isDesk ? ((Math.min(viewBox.cx, viewBox.cy) - 5) * ringInner) / 100 : ringInner)}
                                 textAnchor="middle"
                                 dominantBaseline="central"
                               >
@@ -8110,7 +8246,7 @@ function Dashboard() {
                     </div>
                   )}
                   {donutData.map((item, i) => (
-                    <div key={item.key} className="rank-item">
+                    <div key={item.key} className={`rank-item${ring.smallKeys.includes(item.key) ? " is-small" : ""}`}>
                       <div className="rank-left">
                         <div className="rank-num">#{i + 1}</div>
                         <div
@@ -8131,10 +8267,12 @@ function Dashboard() {
                       <div className="rank-right">
                         <div className="v1">{num(item.value)}</div>
                         <div className="v2">
-                          {currentRevenue
-                            ? ((item.value / currentRevenue) * 100).toFixed(1)
-                            : "0.0"}
-                          %
+                          <span className="rank-pct">
+                            {currentRevenue
+                              ? ((item.value / currentRevenue) * 100).toFixed(1)
+                              : "0.0"}
+                            %
+                          </span>
                           {(() => {
                             const y = channelYoY(item.key, item.value);
                             if (y === undefined) return null;
@@ -8964,7 +9102,10 @@ function Dashboard() {
                     >
                       <thead>
                         <tr>
-                          <th className="sticky-left" scope="col">日期</th>
+                          <th className="sticky-left" scope="col">
+                            日期
+                            <MoreDays tableRef={tableRef} days={filteredRows.map((r) => r.day)} />
+                          </th>
                           {FIXED_CHANNELS.map((ch) => (
                             <th
                               key={ch.key}
@@ -9145,6 +9286,7 @@ function Dashboard() {
                                   ? "月總計"
                                   : `${effRangeStart}–${effRangeEnd}日總計`}
                               </div>
+                              <MoreDays tableRef={tableRef} days={filteredRows.map((r) => r.day)} below />
                             </div>
                           </td>
                           {FIXED_CHANNELS.map((ch) => (
