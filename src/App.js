@@ -37,6 +37,7 @@ import {
   Cell,
   ComposedChart,
   Line,
+  Label,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -1250,6 +1251,14 @@ const CHANNEL_FALLBACK = {
   dark: ["#A9C46C", "#8E9AD6", "#C4A084", "#C79AD0"],
   light: ["#556E26", "#3D4F94", "#7A5540", "#8A4B8F"],
 };
+
+// 圓環上的「小通路」（2026-12-24 老闆點頭）：不到 2% 的有兩個以上就合成一片灰的，旁邊卡片照舊分開列。
+// 2% 的來由：2024～2026 每個月前三大都在 3.6% 以上、其他通路都不到 1.6%。
+// 不叫「其他」：2025 年真的有一個通路就叫「其他」
+const SMALL_SHARE = 0.02;
+const SMALL_COLOR = { dark: "#7F7C74", light: "#8E8C86" };
+// 圓環上最細畫到 1.2%，再小會細到看不見；數字照實寫
+const MIN_SLICE = 0.012;
 
 /* =========================
    Helpers
@@ -3638,7 +3647,26 @@ function Dashboard() {
 
   // 圖表以低優先權更新：連續輸入時先保持打字流暢，圖表隨後跟上
   const deferredTrendData = useDeferredValue(trendChartData);
-  const deferredDonutData = useDeferredValue(donutData);
+  const ring = useMemo(() => {
+    const total = donutData.reduce((t, d) => t + d.value, 0);
+    const small = donutData.filter((d) => d.value < total * SMALL_SHARE);
+    const merged = small.length > 1;
+    const smallTotal = small.reduce((t, d) => t + d.value, 0);
+    const slices = merged
+      ? [
+          ...donutData.filter((d) => d.value >= total * SMALL_SHARE),
+          { key: "__small", name: "小通路", value: smallTotal, color: SMALL_COLOR[theme] || SMALL_COLOR.dark },
+        ]
+      : donutData;
+    return {
+      slices: slices.map((d) => ({ ...d, draw: Math.max(d.value, total * MIN_SLICE) })),
+      smallKeys: merged ? small.map((d) => d.key) : [],
+      smallText: merged ? `小通路 ${((smallTotal / total) * 100).toFixed(1)}%` : "",
+    };
+  }, [donutData, theme]);
+  const deferredRing = useDeferredValue(ring);
+  // 圓環內圈：電腦版是格子的百分比、平板是 px。「小通路」那行字的位置也用它算（recharts 給的內圈是 0，不能用）
+  const ringInner = isDense ? 68 : isDesk ? 73 : 78;
 
   const adSpendEntries = useMemo(
     () => monthData.adChannels.map((k) => [k, monthData.adSpend[k] || ""]),
@@ -6316,6 +6344,8 @@ function Dashboard() {
           font-size: max(12px, calc(22 * var(--t))); font-weight: 700; color: var(--gold); /* 17px×最長金額 ≈110px，不會溢出 124px 圓心 */
           letter-spacing: 0;
         }
+        .pie-small { font-size: 13px; font-weight: 700; fill: var(--text-dim); }
+        .has-data .pie-small { font-size: max(13px, calc(15 * var(--t))); }
         .pie-center .small { margin-top: calc(4 * var(--u)); font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); font-weight: 700; letter-spacing: 0; text-transform: none; }
         /* 2026-11-13：圖表裡的 SVG 元素可以被聚焦（滑鼠點一下、或按 Tab），瀏覽器會沿著它的外框畫一個
            黑色（深色主題是白色）方框。線上跑的是 recharts 3.8：它把每一層都做成可聚焦的，所以點一下長條，
@@ -8017,7 +8047,7 @@ function Dashboard() {
               />
               <div className={`pie-layout${isDesk ? " desk" : ""}${isDesk && donutData.length ? " has-data" : ""}`} style={{ "--donut-rows": donutRows }}>
                 <div className="pie-wrap">
-                  {deferredDonutData.length === 0 ? (
+                  {deferredRing.slices.length === 0 ? (
                     <div className="pie-empty">
                       這個月還沒有營收
                       {/* 圓圈裡放不下一整句（原本「每天早／上」從中間斷行），完整說明在右邊那格 */}
@@ -8027,24 +8057,41 @@ function Dashboard() {
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart accessibilityLayer={false}>
                       <Pie
-                        data={deferredDonutData}
-                        dataKey="value"
+                        data={deferredRing.slices}
+                        dataKey="draw"
                         nameKey="name"
-                        innerRadius={isDense ? "68%" : isDesk ? "73%" : 78}
+                        startAngle={90}
+                        endAngle={-270}
+                        innerRadius={isDesk ? `${ringInner}%` : ringInner}
                         outerRadius={isDense ? "95%" : isDesk ? "90%" : 110}
-                        paddingAngle={2}
+                        paddingAngle={1}
                         stroke={tc.bgDeep}
                         strokeWidth={isDense ? 1.5 : 3}
                         rootTabIndex={-1}
                       >
-                        {deferredDonutData.map((entry) => (
+                        {deferredRing.slices.map((entry) => (
                           <Cell key={entry.key} fill={entry.color} />
                         ))}
+                        {deferredRing.smallText && (
+                          <Label
+                            content={({ viewBox }) => (
+                              <text
+                                className="pie-small"
+                                x={viewBox.cx}
+                                y={viewBox.cy - 0.76 * (isDesk ? ((Math.min(viewBox.cx, viewBox.cy) - 5) * ringInner) / 100 : ringInner)}
+                                textAnchor="middle"
+                                dominantBaseline="central"
+                              >
+                                {deferredRing.smallText}
+                              </text>
+                            )}
+                          />
+                        )}
                       </Pie>
                     </PieChart>
                   </ResponsiveContainer>
                   )}
-                  {deferredDonutData.length > 0 && (
+                  {deferredRing.slices.length > 0 && (
                     <div className="pie-center">
                       <div className="big">{money(currentRevenue)}</div>
                       <div className="small">合計</div>
@@ -8076,7 +8123,7 @@ function Dashboard() {
                         >
                           <span
                             className="dot"
-                            style={{ backgroundColor: item.color }}
+                            style={{ backgroundColor: ring.smallKeys.includes(item.key) ? SMALL_COLOR[theme] || SMALL_COLOR.dark : item.color }}
                           />
                           <span className="rank-name">{item.name}</span>
                         </div>
