@@ -1921,12 +1921,18 @@ const PHONE_CSS = `
   [aria-expanded="true"] .ph-chev { transform: rotate(180deg); }
 
   .ph-form { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; padding-bottom: 14px; }
+  .ph-day .ph-form { grid-template-columns: repeat(6, minmax(0,1fr)); }
+  .ph-day .ph-form label { grid-column: span 3; }
+  .ph-day .ph-form label.auto { grid-column: span 2; }
+  .ph-day .ph-form label.auto.first { grid-column: 1 / span 2; }
   .ph-form label span { display: block; margin-bottom: 4px; font-size: 16px; font-weight: 700; }
   .ph-form small { margin-left: 6px; font-size: 14px; font-weight: 500; color: var(--text-dim); }
   .ph-form input, .ph-rate input { width: 100%; height: 48px; padding: 0 12px; border: 1px solid var(--border-bright); border-radius: 12px; background: var(--bg-surface); color: var(--text-primary); font-size: 18px; font-weight: 700; text-align: right; outline: none; }
   .ph-form input:focus, .ph-rate input:focus { border-color: var(--gold); box-shadow: 0 0 0 3px var(--focus-ring); }
   .ph-form input::placeholder { color: var(--text-dim); }
   /* 系統每天會填的格子淡底，要自己打的（和今天）白底 */
+  .ph-day .ph-form input.auto { padding: 0 10px; }
+  @media (max-width: 350px) { .ph-day .ph-form input.auto { padding: 0 6px; font-size: 16px; } }
   .ph-form input.auto:not(:focus) { background: var(--bg-elevated); border-color: transparent; }
 
   .ph-ch { display: grid; grid-template-columns: minmax(0,1fr) auto 62px; align-items: baseline; gap: 2px 8px; padding: 9px 0 7px; }
@@ -5074,13 +5080,14 @@ function Dashboard() {
       <b className={tone || ""}>{value}</b>
     </div>
   );
-  // 手機鍵盤的「前往／Enter」：跳同一天的下一個通路，最後一格就收鍵盤
+  // 手機鍵盤的「前往／Enter」：跳同一天的下一個通路，最後一格就收鍵盤；手打的打完不會跳進自動的格子
   const phoneNextInput = (e) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
     const all = Array.from(e.target.closest(".ph-form").querySelectorAll("input"));
     const next = all[all.indexOf(e.target) + 1];
-    if (next) next.focus();
+    const isAutoCell = (i) => i.classList.contains("auto");
+    if (next && (isAutoCell(e.target) || !isAutoCell(next))) next.focus();
     else e.target.blur();
   };
   // 打到自動通路才出現的提醒。放在輸入格「下面」：放上面會把正在打的格子往下推
@@ -5242,7 +5249,7 @@ function Dashboard() {
           {!waiting && currentTarget > 0 && (
             <>
               <div className="ph-goal">
-                <b>達標 {achieveRate.toFixed(0)}%</b>
+                <b>達成 {achieveRate.toFixed(0)}%</b>
                 {paceInfo.status === "current" && (
                   <span>{monthDuePct === null ? `時間過了 ${paceInfo.timePct.toFixed(0)}%` : `照去年該到 ${monthDuePct.toFixed(0)}%`}</span>
                 )}
@@ -5292,7 +5299,7 @@ function Dashboard() {
           {!waiting && (
             <>
               <div className="ph-goal">
-                <b>年度達標 {annualRate.toFixed(0)}%</b>
+                <b>年度達成 {annualRate.toFixed(0)}%</b>
                 {ytdTarget > 0 && annualTarget > 0 && !yearDone && (
                   <span>照去年該到 {((ytdTarget / annualTarget) * 100).toFixed(0)}%</span>
                 )}
@@ -5337,6 +5344,9 @@ function Dashboard() {
             const flag = anomalyFlags[row.day];
             const open = phoneDay === row.day;
             const others = monthData.dynamicChannels.filter((k) => String(row[k] ?? "").trim() !== "");
+            // 過去的日子：要手打的排前面，早上自動補的那三格排後面；今天每格都要自己打，照原本的順序
+            const isAuto = (k) => !isToday && AUTO_REV_KEYS.includes(k);
+            const cells = [...currentChannels.filter((k) => !isAuto(k)), ...currentChannels.filter(isAuto)];
             return (
               <div key={row.day} data-day={row.day} className={`ph-day${isToday ? " today" : ""}${open ? " open" : ""}`}>
                 <button
@@ -5369,10 +5379,10 @@ function Dashboard() {
                 </button>
                 {open && (
                   <div className="ph-form">
-                    {currentChannels.map((k) => {
+                    {cells.map((k, i) => {
                       const cid = `c-${row.day}-${k}`;
                       return (
-                        <label key={k}>
+                        <label key={k} className={isAuto(k) ? `auto${isAuto(cells[i - 1]) ? "" : " first"}` : undefined}>
                           <span>
                             {labelOf(k)}
                             {AUTO_REV_KEYS.includes(k) && <small>自動</small>}
@@ -5382,7 +5392,7 @@ function Dashboard() {
                             inputMode="numeric"
                             enterKeyHint="next"
                             data-undo="1"
-                            className={AUTO_REV_KEYS.includes(k) && !isToday ? "auto" : undefined}
+                            className={isAuto(k) ? "auto" : undefined}
                             value={displayCell(row[k], cid)}
                             aria-label={`${row.day}日 ${labelOf(k)} 營收`}
                             onChange={typeCell(cid, (v) => setRowValue(row.day, k, v))}
