@@ -1220,7 +1220,7 @@ const CHANNEL_COLORS = {
   dark: {
     pos: "#CDA85F",
     web: "#7FA9CB",
-    shopee: "#D9776A",
+    shopee: "#B9C3D6",
     momo: "#A898CC",
     pchome: "#DB9160",
     coupang: "#6DB3A8",
@@ -1232,7 +1232,7 @@ const CHANNEL_COLORS = {
   light: {
     pos: "#8A6A2E",
     web: "#4A7FA5",
-    shopee: "#A63228",
+    shopee: "#3F4A63",
     momo: "#6B5B8A",
     pchome: "#B5652B",
     coupang: "#2F7F77",
@@ -1242,6 +1242,7 @@ const CHANNEL_COLORS = {
     google: "#2D6A4F",
   },
 };
+// 蝦皮 2026-12-24 換色：原本的紅跟畫面上「比去年變差」的紅是同一個色碼，圓環上一大塊像警告（老闆點頭換）
 // 沒有固定色的通路（之後手動新增的）用這組。2026-11-13 換色：原本四色就是網店藍／MOMO 紫／
 // POS 黃／Google 綠，新增第 8 個通路會拿到「跟網店一模一樣的藍」，圓餅與排名分不出來。
 // 改成上面固定色都沒用過的色相（黃綠、靛、棕、蘭紫），前兩個最不容易混淆
@@ -1329,7 +1330,7 @@ const colorOf = (k, i = 0, theme = "dark") => {
 //   淺色 網店 #4A7FA5 → 3.82、淺色 POS #8A6A2E → 4.45、深色 蝦皮 → 表頭底色上 4.28
 // 這裡只加深／提亮這三個，色相不變；色塊與圖表照舊用 colorOf（2026-11-13；深色蝦皮 11-14 隨改版換色）
 const CHANNEL_TEXT_COLORS = {
-  dark: { shopee: "#E9978A" },
+  dark: {},
   light: { web: "#3A6B8F", pos: "#7A5C22" },
 };
 const textColorOf = (k, i = 0, theme = "dark") =>
@@ -3623,6 +3624,15 @@ function Dashboard() {
       .map((r) => `${labelOf(r.k)} ${r.pct}%`)
       .join("、");
   };
+
+  // 直立螢幕：圓環佔左邊幾列。四個通路以內整排；再多的話，剩下的要能兩個一排、圓環又不能太矮
+  const donutRows = (() => {
+    const k = donutData.length;
+    if (k <= 4) return Math.max(k, 1);
+    let r = k % 2 ? 3 : 2;
+    while (r < 0.389 * k) r += 2;
+    return r;
+  })();
 
   // 圖表以低優先權更新：連續輸入時先保持打字流暢，圖表隨後跟上
   const deferredTrendData = useDeferredValue(trendChartData);
@@ -7193,9 +7203,16 @@ function Dashboard() {
           .stat-note, .roas-note, .summary-note { text-wrap: balance; }
           .roas-box { padding-left: calc(8 * var(--u)); padding-right: calc(8 * var(--u)); }
           /* 換月份時下面的表格不要上下跑：六個通路以下補到同高，七個以上列距收緊 */
-          .section-card > .pie-layout { min-height: 401px; }
-          .rank-list:has(> :nth-child(7)) { gap: 4px; }
-          .rank-list:has(> :nth-child(7)) > * { padding-top: 3px; padding-bottom: 3px; min-height: 0; }
+          .section-card > .pie-layout { min-height: max(401px, calc(502 * var(--u))); }
+          /* 圓環圖放大放左上，前幾名在右邊、剩下的兩個一排接在下面（2026-12-24 老闆點頭；原本圓環小小一顆，上下各空一大塊） */
+          .pie-layout.has-data { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: calc(8 * var(--u)); }
+          .has-data > .rank-list { display: contents; }
+          .has-data > .pie-wrap { grid-column: 1; grid-row: 1 / span var(--donut-rows); width: 100%; height: 100%; align-self: stretch; contain: size; }
+          .has-data .pie-center .big { font-size: max(16px, calc(26 * var(--u))); }
+          .has-data .rank-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: calc(4 * var(--u)) calc(8 * var(--u)); height: 100%; min-height: 0; align-self: center; padding: 3px calc(14 * var(--u)); }
+          .has-data .rank-right { display: contents; }
+          .has-data .rank-right .v2 { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 6px; }
+          .has-data .rank-yoy { margin-left: 0; }
           .summary-box { padding-left: calc(12 * var(--u)); padding-right: calc(12 * var(--u)); }
           /* 存不進雲端時的「重試」要好按 */
           .container .sync-badge .sync-retry { min-height: 30px; padding-left: 10px; padding-right: 10px; }
@@ -7994,7 +8011,7 @@ function Dashboard() {
                       }`
                 }
               />
-              <div className="pie-layout">
+              <div className={`pie-layout${donutData.length ? " has-data" : ""}`} style={{ "--donut-rows": donutRows }}>
                 <div className="pie-wrap">
                   {deferredDonutData.length === 0 ? (
                     <div className="pie-empty">
@@ -8009,8 +8026,8 @@ function Dashboard() {
                         data={deferredDonutData}
                         dataKey="value"
                         nameKey="name"
-                        innerRadius={isDense ? "57.78%" : 78}
-                        outerRadius={isDense ? "81.48%" : 110}
+                        innerRadius={isDense ? "68%" : 78}
+                        outerRadius={isDense ? "95%" : 110}
                         paddingAngle={2}
                         stroke={tc.bgDeep}
                         strokeWidth={isDense ? 1.5 : 3}
