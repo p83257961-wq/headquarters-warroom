@@ -1889,6 +1889,7 @@ const PHONE_CSS = `
   .ph-mid { margin-top: 4px; font-size: clamp(28px, 8.6vw, 34px); font-weight: 700; line-height: 1.2; }
   .ph-yoy { margin-top: 4px; font-size: 17px; }
   .ph-yoy b { font-family: 'Noto Sans TC', sans-serif; font-size: 21px; }
+  .ph-yet { margin-left: 10px; font-size: clamp(14px, 3.85vw, 15px); color: var(--text-secondary); white-space: nowrap; }
   .ph-goal { display: flex; align-items: baseline; justify-content: space-between; margin-top: 14px; }
   .ph-goal b { font-size: 18px; }
   .ph-goal span { font-size: 16px; color: var(--text-secondary); }
@@ -1899,7 +1900,7 @@ const PHONE_CSS = `
   .ph-bar u { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--red); }
   .ph-bar.thin { height: 8px; margin-top: 2px; }
   .ph-note { margin-top: 8px; font-size: 16px; color: var(--text-secondary); }
-  .ph-two { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; margin-top: 14px; }
+  .ph-two { display: grid; grid-template-columns: minmax(0,1.1fr) minmax(0,.9fr); gap: 10px; margin-top: 14px; }
   .ph-two > div { padding: 12px; border-radius: 14px; background: var(--bg-elevated); }
   .ph-two > div:only-child { grid-column: 1 / -1; }
   .ph-two span, .ph-two small { display: block; font-size: clamp(14px, 3.85vw, 15px); color: var(--text-secondary); line-height: 1.4; }
@@ -2213,8 +2214,8 @@ function KPICard({
               {/* 今天做多少是一天開好幾次最想看的，用粗字 */}
               {/^含今天/.test(helper || "") ? (
                 <>
-                  <b>{helper.split("，")[0]}</b>
-                  {helper.includes("，") ? `，${helper.split("，").slice(1).join("，")}` : ""}
+                  <b>{helper.split(/[（，]/)[0]}</b>
+                  <span className="kpi-yet">{helper.slice(helper.split(/[（，]/)[0].length)}</span>
                 </>
               ) : (
                 helper
@@ -3813,14 +3814,15 @@ function Dashboard() {
   // 就算今天已經手打了數字，中間缺的那幾天一樣要扣掉。
   // 哪一支沒來就只扣那一支管的通路：只有蝦皮沒來時，那天的網店／POS 照算——
   // 整天丟掉的話，剛好碰到大單的日子，同期比會差十幾個百分點（2026-12-22 用 484 天回放過）
-  const periodOf = (monthTab) => {
+  // lastDay：只看到那一天為止（「到昨天平均」用，今天還沒過完不能當一整天）
+  const periodOf = (monthTab, lastDay) => {
     const running = monthTab === runningMonthTab;
     const dim = getDaysInMonth(activeYear, monthTab);
     const { calendarYear, calendarMonth } = getCalendarYearMonth(activeYear, monthTab);
     const ahead =
       (calendarYear - _today.getFullYear()) * 12 + calendarMonth - (_today.getMonth() + 1);
     const state = allYears[activeYear]?.[monthTab];
-    const end = running ? calElapsed : dim;
+    const end = running ? lastDay ?? calElapsed : dim;
     const gaps = missingFeedDays(
       ahead > 0 ? null : state,
       feedDataTo,
@@ -3994,18 +3996,30 @@ function Dashboard() {
       currentRevenue
     );
   })();
-  // 目前日均（至昨日）：讓「需日均」有對照，一眼看出可不可及
-  const currentDailyAvg =
-    _isRunningMonth(activeMonth) && runningElapsed > 0
-      ? Math.round(
-          viewPeriod.uneven
-            ? currentChannels.reduce((t, k) => {
-                const days = viewPeriod.daysOf(k).length;
-                return days ? t + sumPeriod(monthData, viewPeriod, k) / days : t;
-              }, 0)
-            : revenueCmp / runningElapsed
-        )
-      : null;
+  // 到昨天為止平均一天做多少：讓「每天還要做」有對照，一眼看出可不可及。
+  // 今天還沒過完，不算進去——跟表格上面的平日平均、假日平均同一個算法（2026-12-25 老闆點頭）
+  const avgPeriod = !_isRunningMonth(activeMonth)
+    ? null
+    : todayHasData
+    ? periodOf(activeMonth, _today.getDate() - 1)
+    : viewPeriod;
+  const currentDailyAvg = avgPeriod?.days.length
+    ? Math.round(
+        avgPeriod.uneven
+          ? currentChannels.reduce((t, k) => {
+              const days = avgPeriod.daysOf(k).length;
+              return days ? t + sumPeriod(monthData, avgPeriod, k) / days : t;
+            }, 0)
+          : sumPeriod(monthData, avgPeriod) / avgPeriod.days.length
+      )
+    : null;
+  // 更新還沒進來時照實寫到哪一天；缺在中間、或只缺一個通路，就只寫「平均」
+  const avgLast = avgPeriod?.days[avgPeriod.days.length - 1];
+  const avgWord = !avgPeriod?.missing.length
+    ? "到昨天平均"
+    : !avgPeriod.uneven && avgPeriod.missing[0] > avgLast
+    ? `到 ${avgLast}日平均`
+    : "平均";
 
   // 趨勢圖提示框用：還沒過完、或數字還沒齊的月份，跟卡片一樣只比「有數字的那幾天」，
   // 依 trendChannel 口徑（全通路或單一通路）——去年、百分比要跟卡片對得起來
@@ -4338,6 +4352,7 @@ function Dashboard() {
     currentRevenue,
     calElapsed,
   ]);
+  const daysInTitle = isDense && !!currentDailyAvg && paceInfo.status === "current" && paceInfo.hasTarget && paceInfo.needDaily > 0;
 
   // 自動生成的戰情摘要：年度進度 → 全年預估與配速 → 本月現況，
   // 一鍵複製直接貼 LINE 回報，不用自己抄數字
@@ -4406,7 +4421,7 @@ function Dashboard() {
               ? paceInfo.needDaily > 0
                 ? `，剩 ${paceInfo.remaining} 天每天要 ${money(
                     paceInfo.needDaily
-                  )}${currentDailyAvg ? `（目前 ${money(currentDailyAvg)}）` : ""}`
+                  )}${currentDailyAvg ? `（${avgWord} ${money(currentDailyAvg)}）` : ""}`
                 : "，本月已達標"
               : ""
           }。`,
@@ -4842,7 +4857,7 @@ function Dashboard() {
     const remember = () => {
       const max = scroller.scrollHeight - scroller.clientHeight;
       last.first = last.row ? scroller.scrollTop / last.row : 0;
-      last.end = max > 1 && scroller.scrollTop >= max - 1;
+      last.end = max > 1 && scroller.scrollTop >= max - Math.max(1, last.row / 4);
     };
     const fit = () => {
       const rows = table.tBodies[0]?.rows;
@@ -5544,7 +5559,7 @@ function Dashboard() {
                 ? "每天早上 07:30 自動寫入昨天的數字"
                 : "這個月還沒開始"
               : monthYoyBase
-              ? <>比去年{yoyWord} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b></>
+              ? <>比去年{yoyWord} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b>{running && todayHasData && <small className="ph-yet">今天還沒過完</small>}</>
               : noCompareText(currentChart.lastYear)}
           </p>
           {lagText && <p className="ph-lag">少在{lagText}</p>}
@@ -5573,7 +5588,7 @@ function Dashboard() {
               <div>
                 <span>{paceInfo.needDaily > 0 ? `剩 ${paceInfo.remaining} 天，每天要` : `剩 ${paceInfo.remaining} 天`}</span>
                 <b>{paceInfo.needDaily > 0 ? money(paceInfo.needDaily) : "已達標"}</b>
-                {currentDailyAvg ? <small>目前每天 {money(currentDailyAvg)}</small> : null}
+                {currentDailyAvg ? <small>{avgWord} {money(currentDailyAvg)}</small> : null}
               </div>
               {monthProjection ? (
                 <div>
@@ -6833,7 +6848,7 @@ function Dashboard() {
           background: var(--bg-deep);
         }
         /* Enter／Tab 移到的格子要整格看得到：上面留表頭、下面留總計列、左邊留日期欄 */
-        .table-scroll { max-height: clamp(calc(820 * var(--u)), calc(100vh - 80px), calc(960 * var(--u))); overflow: auto; scroll-padding: calc(60 * var(--u)) 0 calc(96 * var(--u)) calc(150 * var(--u)); }
+        .table-scroll { max-height: clamp(calc(820 * var(--u)), calc(100vh - 80px), calc(960 * var(--u))); overflow: auto; scroll-padding: calc(60 * var(--u)) calc(150 * var(--u)) calc(96 * var(--u)) calc(150 * var(--u)); }
         .table-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
         .table-scroll::-webkit-scrollbar-track { background: var(--bg-deep); }
         .table-scroll::-webkit-scrollbar-thumb { background: var(--border-bright); border-radius: 999px; }
@@ -6925,6 +6940,21 @@ function Dashboard() {
           font-family: 'Noto Sans TC', sans-serif;
           font-weight: 700; color: var(--text-primary);
         }
+        /* 小計黏在右邊：通路再多、視窗再窄，要左右捲的是中間的通路，小計一直看得到（2026-12-25 老闆點頭）。
+           跟日期格一樣，底色一律不透明，疊出來跟整列同一個顏色 */
+        thead th.th-subtotal { right: 0; z-index: 3; }
+        .subtotal { position: sticky; right: 0; z-index: 1; background: var(--bg-deep); }
+        tbody tr.row-spike .subtotal { background: linear-gradient(rgba(217,179,106,0.06), rgba(217,179,106,0.06)), var(--bg-deep); }
+        tbody tr.row-low .subtotal { background: linear-gradient(rgba(234,148,133,0.05), rgba(234,148,133,0.05)), var(--bg-deep); }
+        tbody tr.row-zero .subtotal { background: linear-gradient(rgba(240,238,230,0.03), rgba(240,238,230,0.03)), var(--bg-deep); }
+        tbody tr:hover .subtotal { background: var(--bg-hover); }
+        [data-theme="light"] .subtotal { background: var(--bg-surface); }
+        [data-theme="light"] tbody tr.row-spike .subtotal { background: linear-gradient(rgba(251,191,36,0.05), rgba(251,191,36,0.05)), var(--bg-surface); }
+        [data-theme="light"] tbody tr.row-low .subtotal { background: linear-gradient(rgba(239,68,68,0.04), rgba(239,68,68,0.04)), var(--bg-surface); }
+        [data-theme="light"] tbody tr.row-zero .subtotal { background: linear-gradient(rgba(28,28,30,0.03), rgba(28,28,30,0.03)), var(--bg-surface); }
+        tbody tr.row-today td.subtotal { background: linear-gradient(var(--gold-glow), var(--gold-glow)), var(--bg-deep); }
+        [data-theme="light"] tbody tr.row-today td.subtotal { background: linear-gradient(var(--gold-glow), var(--gold-glow)), var(--bg-surface); }
+        [data-theme] tbody tr.row-today:hover td.subtotal { background: linear-gradient(var(--gold-glow), var(--gold-glow)), var(--bg-hover); }
         .subtotal.low { color: var(--text-dim); }
         .subtotal.mid { color: var(--gold); }
         .subtotal.high { color: var(--gold); }
@@ -6956,7 +6986,7 @@ function Dashboard() {
         /* 2026-11-13：總額格黏在表格底部，後面會有列捲過去。原本整格是半透明底＋圓角，
            後面那幾列的小計（或「—」）會透出來疊在總額數字上。格子本身維持不透明的頁尾底色，
            淡色圓角塊改畫在 ::before（z-index:-1＝在格子底色之上、文字之下） */
-        .tfoot-right.upgraded.grand-total { min-width: calc(150 * var(--u)); padding-right: calc(16 * var(--u)); }
+        .tfoot-right.upgraded.grand-total { right: 0; z-index: 3; min-width: calc(150 * var(--u)); padding-right: calc(16 * var(--u)); }
         .tfoot-right.upgraded.grand-total::before {
           content: ""; position: absolute;
           top: 0; right: 0; bottom: 0; left: 0; z-index: -1;
@@ -7342,6 +7372,13 @@ function Dashboard() {
           /* 還沒有數字的月份這格只剩「0」，沒有下限的話「合計」兩個字會被擠成直的 */
           .tfoot-right.upgraded.grand-total { min-width: calc(120 * var(--u)); padding-left: 5px; }
           .tfoot-total-label { white-space: nowrap; }
+          /* 九個通路以上（2026 年 5 月）：每欄左右各再收一點，小計才放得下 */
+          .kpi-yet { font-feature-settings: "halt" 1; margin-left: 2px; }
+          /* 按 Tab 換格時，要讓開左邊的日期格（約 135px）與右邊的小計格（約 101px） */
+          .table-scroll { scroll-padding-left: 142px; scroll-padding-right: 108px; }
+          .many thead th:not(.sticky-left):not(.th-subtotal) { padding-left: 1px; padding-right: calc(4 * var(--u) + 3px); }
+          .many .cell-input { padding-right: calc(4 * var(--u)); min-width: calc(var(--min-ch, 0) * 1ch + 4px + 4 * var(--u)); }
+          .many tfoot td { padding-right: calc(7 * var(--u)); }
           .weekday-badge { margin-left: 4px; }
           .anomaly-badge { margin-left: 4px; padding: 1px 4px; gap: 2px; }
           thead .auto-chip { margin-left: 3px; padding: 0 4px; }
@@ -7753,7 +7790,7 @@ function Dashboard() {
               title={`${activeMonth} 當月營收`}
               helper={
                 _isRunningMonth(activeMonth)
-                  ? recentDaysText || runningUpTo
+                  ? recentDaysText.replace(/^含今天 [^，]+/, "$&（還沒過完）") || runningUpTo
                   : paceInfo.status === "past"
                   ? pastUpTo
                   : "還沒開始"
@@ -7882,7 +7919,7 @@ function Dashboard() {
                   <div className="stat-soft">
                     <div className="stat-label">
                       <Zap size={14} />
-                      {paceInfo.status === "past" ? "有沒有達標" : `${activeMonth} 每天還要做`}
+                      {paceInfo.status === "past" ? "有沒有達標" : `${daysInTitle ? `剩 ${paceInfo.remaining} 天，` : `${activeMonth} `}每天還要做`}
                     </div>
                     <div className="stat-value">
                       {!paceInfo.hasTarget
@@ -7905,8 +7942,10 @@ function Dashboard() {
                         : paceInfo.status === "current"
                         ? paceInfo.needDaily <= 0
                           ? `已經超過月目標，還剩 ${paceInfo.remaining} 天`
+                          : daysInTitle
+                          ? `${avgWord} ${money(currentDailyAvg)}`
                           : `剩 ${paceInfo.remaining} 天${
-                              currentDailyAvg ? `，平均 ${money(currentDailyAvg)}` : ""
+                              currentDailyAvg ? `，${avgWord} ${money(currentDailyAvg)}` : ""
                             }`
                         : paceInfo.status === "past"
                         ? `當月達成 ${achieveRate.toFixed(1)}%`
@@ -9098,6 +9137,7 @@ function Dashboard() {
                   <div className="table-scroll">
                     <table
                       ref={tableRef}
+                      className={currentChannels.length > 8 ? "many" : undefined}
                       aria-label={`${activeYear} 年度 ${activeMonth} 每日營收（各通路）`}
                     >
                       <thead>
@@ -9135,7 +9175,7 @@ function Dashboard() {
                             <th key={key} scope="col">
                               {labelOf(key)}
                               <small className="th-sub">
-                                {lastFilledDay[key] ? `上次賣 ${lastFilledDay[key]}日` : "本月沒有"}
+                                {lastFilledDay[key] ? `${isDense ? "上次" : "上次賣"} ${lastFilledDay[key]}日` : "本月沒有"}
                               </small>
                             </th>
                           ))}
