@@ -1855,6 +1855,11 @@ const PHONE_CSS = `
   .ph h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; font-size: 18px; font-weight: 800; line-height: 1.4; }
   .ph h2 small { font-size: 15px; font-weight: 500; color: var(--text-dim); }
   .ph h3 { margin: 18px 0 8px; font-size: 16px; font-weight: 800; }
+  .ph h3 small { margin-left: 8px; font-size: 15px; font-weight: 500; line-height: 1; color: var(--text-secondary); }
+  /* 月份和金額不拆成兩行 */
+  .ph-need { display: inline-block; vertical-align: top; margin-right: 10px; font-style: normal; white-space: nowrap; }
+  .ph-line .ph-need b { font-size: inherit; color: var(--text-primary); }
+  @media (max-width: 350px) { .ph-need { margin-right: 4px; font-size: 14px; } }
   .ph button, .ph select { -webkit-tap-highlight-color: transparent; }
   .ph svg { flex: 0 0 auto; }
   .ph .up { color: var(--green); }
@@ -1992,7 +1997,8 @@ const PHONE_CSS = `
   .ph-hero .ph-goal, .ph-hero .ph-two { margin-top: 8px; }
   .ph-hero .ph-note { margin-top: 5px; }
   .ph-top h1 { flex: 1; }
-  .ph-fill { flex: 0 0 auto; padding: 8px 13px; white-space: nowrap; }
+  /* 每天都要按的那顆，跟電腦版一樣黑底（深色畫面是淺底黑字） */
+  .ph-fill { flex: 0 0 auto; padding: 8px 13px; white-space: nowrap; background: var(--gold); border-color: var(--gold); color: var(--on-gold); }
   .ph-form-nav { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) 72px; gap: 8px; }
   .ph-form-nav .ph-sync { grid-column: 1 / -1; }
   .ph-form-nav .ph-btn { padding: 8px 4px; }
@@ -3978,24 +3984,20 @@ function Dashboard() {
   // 最小樣本門檻 5 天：月初 1~4 天的去年單日佔比雜訊太大（週末/檔期首日可差 ±50%），
   // 不能讓一個 1 天樣本的整月預估被複製進 LINE
   const MONTH_PROJECTION_MIN_DAYS = 5;
-  const monthProjection = (() => {
-    if (
-      !_isRunningMonth(activeMonth) ||
-      runningCoreDays < MONTH_PROJECTION_MIN_DAYS ||
-      !currentRevenue
-    )
-      return null;
+  const runningProjection = (() => {
+    const row = chartData.find((i) => i.month === runningMonthTab);
+    if (runningCoreDays < MONTH_PROJECTION_MIN_DAYS || !row?.actual) return null;
+    const done = row.actual;
+    const doneCmp = done - periodOf(runningMonthTab).partial();
     const sp = lastYearSamePeriodOfRunning();
-    const fullLY = currentChart.lastYear || 0;
+    const fullLY = row.lastYear || 0;
     // 去年同期佔比 <5% 屬病態基期（去年頭幾天近零），退回線性推算避免爆值
     // 不會比已經做到的還少
     if (sp > 0 && fullLY > 0 && sp / fullLY >= 0.05)
-      return Math.max(Math.round(revenueCmp / (sp / fullLY)), currentRevenue);
-    return Math.max(
-      Math.round((revenueCmp / runningElapsed) * daysInMonth),
-      currentRevenue
-    );
+      return Math.max(Math.round(doneCmp / (sp / fullLY)), done);
+    return Math.max(Math.round((doneCmp / runningElapsed) * runningDim), done);
   })();
+  const monthProjection = _isRunningMonth(activeMonth) ? runningProjection : null;
   // 到昨天為止平均一天做多少：讓「每天還要做」有對照，一眼看出可不可及。
   // 今天還沒過完，不算進去——跟表格上面的平日平均、假日平均同一個算法（2026-12-25 老闆點頭）
   const avgPeriod = !_isRunningMonth(activeMonth)
@@ -4212,6 +4214,48 @@ function Dashboard() {
     ytdLastYear > 0 && restLastYear > 0 && gapToAnnual > 0
       ? (gapToAnnual / restLastYear - 1) * 100
       : null;
+  // 接下來每個月各要做多少：去年同月 × 同一個倍數，淡季少、旺季多。
+  // 平均分的話 2、3 月也叫人做 367 萬，去年各只有約 250 萬（2026-12-25 老闆點頭改）。
+  // 這個月先當作會照月底預估收尾，剩下不夠的才分給後面幾個月：照著做完剛好到年度目標。
+  // 不能當作這個月會補到目標——那樣一換月，後面幾個月會突然多十幾個百分點。
+  // 月初還沒有月底預估時，這個月也列進去一起分；去年資料不齊就照舊寫平均
+  const aheadMonths = chartData.filter((i) => {
+    const { calendarYear, calendarMonth } = getCalendarYearMonth(activeYear, i.month);
+    return (calendarYear - _today.getFullYear()) * 12 + calendarMonth - (_today.getMonth() + 1) > 0;
+  });
+  const runningRow = chartData.find((i) => i.month === runningMonthTab);
+  const needGap = runningProjection
+    ? gapToAnnual - (runningProjection - (runningRow?.actual || 0))
+    : gapToAnnual;
+  const needBase = runningProjection ? aheadMonths.reduce((t, i) => t + i.lastYear, 0) : restLastYear;
+  const needTimes = needGap > 0 && needBase > 0 ? needGap / needBase : 0;
+  const monthNeeds =
+    needTimes > 0 &&
+    aheadMonths.length > 0 &&
+    aheadMonths.length === fullRemainingMonths &&
+    aheadMonths.every((i) => i.lastYear > 0)
+      ? [
+          ...(runningRow && !runningProjection
+            ? [{
+                month: runningRow.month,
+                need: runningRow.actual + (runningRow.lastYear - lastYearSamePeriodOfRunning()) * needTimes,
+              }]
+            : []),
+          ...aheadMonths.map((i) => ({ month: i.month, need: i.lastYear * needTimes })),
+        ].map((i) => ({ month: i.month, wan: num(Math.round(i.need / 10000)) }))
+      : null;
+  const needPct = monthNeeds ? Math.round((needTimes - 1) * 100) : 0;
+  const needPctText =
+    needPct === 0 ? "跟去年一樣" : `比去年${needPct > 0 ? "多" : "少"} ${Math.abs(needPct)}%`;
+  const needPctLine = `${needPct <= 0 ? "" : monthNeeds.length > 3 ? "每月要" : monthNeeds.length > 1 ? "都要" : "要"}${needPctText}`;
+  const needNote = runningProjection
+    ? `${runningMonthTab}照預估收尾的話，
+${needPctLine}${needPct > 0 ? "" : " 就夠"}`
+    : `${needPctLine}，
+${needPct > 0 ? "才" : "就"}做得到年度目標`;
+  // 手機「還差」那一列要寫明含這個月剩下的幾天，不然跟下面三個月加起來會像算錯
+  const needRestDays = monthNeeds && runningProjection && monthNeeds.length <= 3 ? runningRemainDays : 0;
+  const needLabel = monthNeeds?.length === 1 ? "接下來要做" : "接下來每個月要做";
 
   // ROAS／MER — 歸因規則（老闆定案）：
   //   網店 ROAS = 網店營收 ÷ (Google + Meta 廣告費)
@@ -4392,7 +4436,11 @@ function Dashboard() {
                   ? `，剩 ${runningRemainDays} 天每天要 ${money(needDailyAnnual)} 才達到年度目標`
                   : "，年度目標已經達到"
                 : needMonthly > 0
-                ? `，剩下每月要 ${money(needMonthly)}`
+                ? monthNeeds
+                  ? needPct <= 0
+                    ? `，${needLabel.replace("要做", "").replace("每個月", "每月")}${needPctText} 就夠`
+                    : `，${needLabel.replace("做", "").replace("每個月", "每月")}${needPctText}`
+                  : `，剩下每月要 ${money(needMonthly)}`
                 : "，年度目標已經達到"
               : // 3/31 當天手 key 了進度，剩餘產能雖是 0，但這一天還沒過完，不可宣告「已完整」
               runningMonthTab
@@ -5389,7 +5437,7 @@ function Dashboard() {
     </section>
   );
   const phoneLine = (label, value, note, tone) => (
-    <div className="ph-line" key={label}>
+    <div className="ph-line" key={label.key || label}>
       <span>
         {label}
         {note && <small>{note}</small>}
@@ -5867,7 +5915,12 @@ function Dashboard() {
                 .filter(([k]) => k !== "web" && k !== "shopee")
                 .map(([k, v]) => phoneLine(`${labelOf(k)} ROAS`, v > 0 ? roasFmt(v) : "還沒賣出", v > 0 ? "廣告費手動填，沒更新會偏高" : "有花廣告費，營收還是 0"))}
               {roasStats.unattributed > 0 && phoneLine("還沒歸類的廣告費", money(roasStats.unattributed), "還沒算進任何通路", "down")}
-              <h3>各平台花費</h3>
+              <h3>
+                各平台花費
+                {adSpendEntries.some(([key]) => !AUTO_AD_KEYS.includes(key)) && (
+                  <small>{ratioUpTo ? "打 1 號到昨天的總額" : "打整個月的總額"}</small>
+                )}
+              </h3>
               <div className="ph-form">
                 {adSpendEntries.map(([key, value]) => (
                   <label key={key}>
@@ -5942,12 +5995,19 @@ function Dashboard() {
           () => (
             <>
               {phoneLine("年度目標", money(annualTarget), prevYearOpen ? "前一年度還沒過完，還會變" : "去年全年 ×（1＋成長率）")}
-              {annualTarget > 0 && phoneLine(gapToAnnual <= 0 ? "已超過年度目標" : "離年度目標還差", money(Math.abs(gapToAnnual)), null, gapToAnnual <= 0 ? "up" : "")}
+              {annualTarget > 0 && phoneLine(gapToAnnual <= 0 ? "已超過年度目標" : <React.Fragment key="gap">離年度目標還差{needRestDays > 0 && <i className="ph-w">（含這 {needRestDays} 天）</i>}</React.Fragment>, money(Math.abs(gapToAnnual)), null, gapToAnnual <= 0 ? "up" : "")}
               {annualTarget > 0 && remainingCapacity > 0 &&
                 phoneLine(
-                  lastFiscalMonth ? "每天還要做" : "每個月還要做",
-                  money(lastFiscalMonth ? needDailyAnnual : needMonthly),
-                  lastFiscalMonth ? `剩 ${runningRemainDays} 天` : `剩 ${remainLabel}，目前每月 ${money(avgMonthly)}`
+                  lastFiscalMonth ? "每天還要做" : monthNeeds ? needLabel : "每個月還要做",
+                  monthNeeds ? needPctText : money(lastFiscalMonth ? needDailyAnnual : needMonthly),
+                  monthNeeds
+                    ? [
+                        ...monthNeeds.slice(0, 3).map((m) => <i key={m.month} className="ph-need">{m.month} <b>{m.wan}萬</b></i>),
+                        runningProjection && <i key="est" className="ph-need ph-w">（{runningMonthTab}照預估）</i>,
+                      ]
+                    : lastFiscalMonth
+                    ? `剩 ${runningRemainDays} 天`
+                    : `剩 ${remainLabel}，目前每月 ${money(avgMonthly)}`
                 )}
               {annualTarget > 0 && ytd > 0 &&
                 phoneLine(
@@ -6448,6 +6508,10 @@ function Dashboard() {
           overflow-wrap: anywhere;
         }
         .summary-value.soft { color: var(--text-secondary); font-size: max(12px, calc(25 * var(--t))); font-weight: 700; line-height: 1.02; word-break: break-word; }
+        .need-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: calc(4 * var(--u)) calc(8 * var(--u)); max-width: calc(250 * var(--u)); }
+        .need-row span { white-space: nowrap; }
+        .need-row small { display: block; margin-bottom: calc(2 * var(--u)); font-size: max(13px, calc(15 * var(--t))); font-weight: 500; line-height: 1.2; color: var(--text-dim); }
+        .need-row i { font-style: normal; font-size: .7em; margin-left: 1px; }
         .summary-note { margin-top: calc(6 * var(--u)); font-size: max(12px, calc(16 * var(--t))); color: var(--text-dim); line-height: 1.5; }
 
         /* ── Input ── */
@@ -7418,6 +7482,7 @@ function Dashboard() {
           .th-sub, .auto-chip, .anomaly-badge { font-size: max(13px, calc(14 * var(--t))); }
           /* 說明小字：不要只剩一兩個字掉到下一行 */
           .stat-note, .roas-note, .summary-note { text-wrap: balance; }
+          .summary-value.need-row { font-size: min(calc(25 * var(--t)), 1.6vw); column-gap: 4px; }
           .roas-box { padding-left: calc(8 * var(--u)); padding-right: calc(8 * var(--u)); }
           /* 換月份時下面的表格不要上下跑：六個通路以下補到同高，七個以上列距收緊 */
           .summary-box { padding-left: calc(12 * var(--u)); padding-right: calc(12 * var(--u)); }
@@ -7829,7 +7894,7 @@ function Dashboard() {
             />
             <KPICard
               title="年度目標達成率"
-              helper={`目標 ${money(annualTarget)}${prevYearOpen ? "（還會變）" : ""}`}
+              helper={`目標 ${money(annualTarget)}${monthNeeds && annualPair ? `，還差 ${money(gapToAnnual)}` : ""}${prevYearOpen ? "（還會變）" : ""}`}
               value={`${annualRate.toFixed(1)}%`}
               delta={
                 annualDuePct !== null && !yearDone
@@ -8157,10 +8222,17 @@ function Dashboard() {
                       style={{ display: "flex", alignItems: "center", gap: "calc(5 * var(--u))" }}
                     >
                       <Zap size={12} />
-                      {remainingCapacity > 0 ? (lastFiscalMonth ? "每天還要做" : "每個月還要做") : "年度進度"}
+                      {remainingCapacity > 0 ? (lastFiscalMonth ? "每天還要做" : monthNeeds ? needLabel : "每個月還要做") : "年度進度"}
                     </div>
-                    <div className="summary-value soft">
-                      {remainingCapacity > 0
+                    <div className={`summary-value soft${monthNeeds ? " need-row" : ""}`}>
+                      {monthNeeds
+                        ? monthNeeds.slice(0, 3).map((m) => (
+                            <span key={m.month}>
+                              <small>{m.month}</small>
+                              {m.wan}<i>萬</i>
+                            </span>
+                          ))
+                        : remainingCapacity > 0
                         ? money(lastFiscalMonth ? needDailyAnnual : needMonthly)
                         : runningMonthTab
                         ? "最後一天"
@@ -8172,6 +8244,8 @@ function Dashboard() {
                       {remainingCapacity > 0
                         ? lastFiscalMonth
                           ? `${annualPair ? `還差 ${money(gapToAnnual)}\n` : ""}剩 ${runningRemainDays} 天`
+                          : monthNeeds
+                          ? needNote
                           : `${annualPair ? `還差 ${money(gapToAnnual)}\n` : ""}剩 ${remainShort}${
                               restNeedPct !== null
                                 ? `\n要比去年同一段${restNeedPct >= 0 ? "多" : "少"}做 ${Math.abs(restNeedPct).toFixed(0)}%`
