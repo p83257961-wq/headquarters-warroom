@@ -2399,6 +2399,19 @@ function Dashboard() {
     }
   });
   const [newRevenueChannel, setNewRevenueChannel] = useState("");
+  // 刪平台、刪通路的垃圾桶平常收著（就在每天打字的格子旁邊，怕按錯），按「管理」才出現："" | "ads" | "orders"
+  const [manage, setManage] = useState("");
+  const manageButton = (key, what) => (
+    <button
+      type="button"
+      className="btn-add"
+      aria-pressed={manage === key}
+      title={manage === key ? "收起垃圾桶" : `要刪除${what}時按這裡，垃圾桶才會出現`}
+      onClick={() => setManage((m) => (m === key ? "" : key))}
+    >
+      {manage === key ? "完成" : "管理"}
+    </button>
+  );
   const [newAdChannel, setNewAdChannel] = useState("");
   const [search, setSearch] = useState("");
   // undo/redo 堆疊存在 ref，histVer 只是讓按鈕的 disabled 狀態跟著重繪
@@ -5624,7 +5637,7 @@ function Dashboard() {
           annualTarget > 0 ? <>目標 {money(annualTarget)}{ytd > 0 && <i className="ph-w">{gapToAnnual > 0 ? `，還差 ${money(gapToAnnual)}` : "，已經超過"}</i>}</> : "還沒有營收資料",
           () => (
             <>
-              {phoneLine("年度目標", money(annualTarget), prevYearOpen ? "前一年度還沒過完，還會變" : "去年同期 ×（1＋成長率）")}
+              {phoneLine("年度目標", money(annualTarget), prevYearOpen ? "前一年度還沒過完，還會變" : "去年全年 ×（1＋成長率）")}
               {annualTarget > 0 && phoneLine(gapToAnnual <= 0 ? "已超過年度目標" : "離年度目標還差", money(Math.abs(gapToAnnual)), null, gapToAnnual <= 0 ? "up" : "")}
               {annualTarget > 0 && remainingCapacity > 0 &&
                 phoneLine(
@@ -6358,9 +6371,11 @@ function Dashboard() {
            改成固定比例＋最後一欄定寬，表頭與每一列才會對在同一條線上（2026-11-13） */
         .orders-table-head, .order-row {
           display: grid;
-          grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr) calc(44 * var(--u));
+          grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr);
           gap: calc(8 * var(--u)); align-items: center;
         }
+        /* 按了「管理」才多出垃圾桶那一欄 */
+        .managing .orders-table-head, .managing .order-row { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr) calc(44 * var(--u)); }
         .orders-table-head {
           border-top: 1px solid var(--border); padding-top: calc(14 * var(--u));
           font-family: 'Noto Sans TC', -apple-system, sans-serif;
@@ -7043,7 +7058,7 @@ function Dashboard() {
           .mini-row { gap: 3px; }
           .mini-row .input { padding: 0 4px; }
           /* 「固定」兩個字要放得下，也跟下面的刪除鈕一樣寬 */
-          .orders-table-head, .order-row { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr) max(34px, calc(44 * var(--u))); }
+          .managing .orders-table-head, .managing .order-row { grid-template-columns: minmax(0,1.15fr) minmax(0,1fr) minmax(0,1fr) max(34px, calc(44 * var(--u))); }
           .fixed-badge { width: max(34px, calc(44 * var(--u))); }
           /* ── 圖表 ── 右邊「目標與摘要」比較高，圖跟著長一點；再高第一屏就看不到月份字 */
           .trend-chart-box { max-height: calc(600 * var(--u)) !important; }
@@ -7682,38 +7697,23 @@ function Dashboard() {
                       <div className="exec-hero-value">
                         {ytdTarget > 0 ? paceGapText : `${annualRate.toFixed(1)}%`}
                       </div>
-                      {ytdTarget > 0 && annualTarget > 0 && !yearDone && (
-                        <div className="exec-hero-note">
-                          {`照去年走勢該到 ${((ytdTarget / annualTarget) * 100).toFixed(1)}%，做到 ${annualRate.toFixed(1)}%`}
-                        </div>
+                      {ytdLastYear > 0 && (!yearDone || Math.round(ytdLastYear) !== Math.round(annualTarget)) && (
+                        <div className="exec-hero-note">去年同期累計 {money(ytdLastYear)}</div>
                       )}
-                    </div>
-                    <div
-                      className={`exec-pill ${paceState.pill}`}
-                    >
-                      {paceState.text}
                     </div>
                   </div>
                   <div className="exec-hero-grid">
                     <div className="exec-mini-stat">
-                      <div className="exec-mini-label">年度目標</div>
-                      <div className="exec-mini-value">
-                        {money(annualTarget)}
-                      </div>
-                    </div>
-                    <div className="exec-mini-stat">
-                      <div className="exec-mini-label">去年同期累計</div>
-                      <div className="exec-mini-value">{ytdLastYear > 0 ? money(ytdLastYear) : "—"}</div>
-                    </div>
-                    <div className="exec-mini-stat">
-                      <div className="exec-mini-label">{gapToAnnual <= 0 && annualTarget > 0 ? "超過年度目標" : "離年度目標還差"}</div>
+                      <div className="exec-mini-label">{yearDone ? "年度目標" : gapToAnnual <= 0 && annualTarget > 0 ? "超過年度目標" : "離年度目標還差"}</div>
                       <div
                         className="exec-mini-value"
                         style={
-                          gapToAnnual <= 0 ? { color: "var(--green)" } : {}
+                          gapToAnnual <= 0 && !yearDone ? { color: "var(--green)" } : {}
                         }
                       >
-                        {gapToAnnual <= 0
+                        {yearDone
+                          ? money(annualTarget)
+                          : gapToAnnual <= 0
                           ? money(-gapToAnnual)
                           : money(gapToAnnual)}
                       </div>
@@ -7784,7 +7784,7 @@ function Dashboard() {
                       </span>
                     </div>
                     <div className="summary-note">
-                      目標 ＝ 去年同期 ×（1 ＋ 成長率）{prevYearOpen ? "。前一年度還沒過完，目標還會變" : ""}
+                      目標 ＝ 去年全年 ×（1 ＋ 成長率）{prevYearOpen ? "。前一年度還沒過完，目標還會變" : ""}
                     </div>
                   </div>
                   <div className="summary-box light">
@@ -8237,7 +8237,7 @@ function Dashboard() {
                               自動
                             </span>
                           )}
-                          {!AUTO_AD_KEYS.includes(key) && (
+                          {manage === "ads" && !AUTO_AD_KEYS.includes(key) && (
                             <button
                               type="button"
                               className="icon-btn ghost"
@@ -8287,11 +8287,12 @@ function Dashboard() {
                       <Plus size={13} />
                       新增
                     </button>
+                    {adSpendEntries.some(([key]) => !AUTO_AD_KEYS.includes(key)) && manageButton("ads", "廣告平台")}
                   </div>
                 </div>
 
                 {/* Orders Sidebar */}
-                <div className="sidebar-box white">
+                <div className={`sidebar-box white${manage === "orders" ? " managing" : ""}`}>
                   <div className="orders-head">
                     <div className="sidebar-title">
                       <Wallet size={14} color="var(--gold-dim)" />
@@ -8306,7 +8307,7 @@ function Dashboard() {
                     <div>通路</div>
                     <div style={{ textAlign: "center" }}>單數</div>
                     <div style={{ textAlign: "center" }}>客單價</div>
-                    <div />
+                    {manage === "orders" && <div />}
                   </div>
                   <div className="order-list">
                     {orderInfos.map((o) => {
@@ -8385,6 +8386,7 @@ function Dashboard() {
                               {aov ? `$${num(aov)}` : "—"}
                             </div>
                           </div>
+                          {manage === "orders" && (
                           <div
                             style={{
                               display: "flex",
@@ -8405,6 +8407,7 @@ function Dashboard() {
                               <div className="fixed-badge" aria-hidden="true" />
                             )}
                           </div>
+                          )}
                         </div>
                       );
                     })}
@@ -8460,6 +8463,7 @@ function Dashboard() {
                       <Plus size={13} />
                       新增
                     </button>
+                    {monthData.dynamicChannels.length > 0 && manageButton("orders", "通路")}
                   </div>
                 </div>
               </aside>
