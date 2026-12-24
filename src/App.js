@@ -2186,6 +2186,9 @@ function KPICard({
   muted,
   variant = "default",
   pill,
+  why,
+  bar,
+  foot,
 }) {
   return (
     <div className={`card kpi-card ${variant}`}>
@@ -2195,14 +2198,41 @@ function KPICard({
         </div>
         <div>
           <div className="kpi-title">{title}</div>
-          <div className="kpi-helper">{helper}</div>
+          <div className="kpi-helper">
+              {/* 今天做多少是一天開好幾次最想看的，用粗字 */}
+              {/^含今天/.test(helper || "") ? (
+                <>
+                  <b>{helper.split("，")[0]}</b>
+                  {helper.includes("，") ? `，${helper.split("，").slice(1).join("，")}` : ""}
+                </>
+              ) : (
+                helper
+              )}
+            </div>
         </div>
       </div>
       <div className="kpi-main">
         <div className="kpi-value">{value}</div>
         {pill && <span className={`exec-pill ${pill.tone}`}>{pill.text}</span>}
       </div>
-      <div className={`kpi-delta ${muted ? "muted" : tone}`}>{delta}</div>
+      <div className={`kpi-delta ${muted ? "muted" : tone}`}>
+        {delta}
+        {why && <span className="kpi-why">{why}</span>}
+      </div>
+      {/* 這一行三張卡都留著，換月份、換年度時下面才不會跳 */}
+      <div className="kpi-bar">
+        {foot && <em>{foot}</em>}
+        {bar && (
+          <>
+            {bar.label && <b>{bar.label}</b>}
+            <div className="kpi-track">
+              <i style={{ width: `${Math.max(0, Math.min(bar.pct, 100))}%` }} />
+              {bar.due != null && <u style={{ left: `${Math.min(bar.due, 100)}%` }} />}
+            </div>
+            {bar.note && <span>{bar.note}</span>}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -2268,7 +2298,10 @@ function TooltipCard({
           </div>
         )}
         <div className="tooltip-yoy-box">
-          <span>{isRunning || cmp ? "比去年同期" : "比去年"}</span>
+          <span>
+            {isRunning || cmp ? "比去年同期" : "比去年"}
+            {yoy != null && <b>{`${actual < lastYear ? "少" : "多"} ${num(Math.abs(actual - lastYear))}`}</b>}
+          </span>
           <strong className={yoy == null ? "" : yoyPositive ? "yoy-pos" : "yoy-neg"}>
             {yoy == null ? "—" : `${yoyPositive ? "+" : ""}${yoy.toFixed(1)}%`}
           </strong>
@@ -2399,6 +2432,8 @@ function Dashboard() {
     }
   });
   const [newRevenueChannel, setNewRevenueChannel] = useState("");
+  // 電腦版 LINE 摘要平常只露標題和「複製」（內容跟旁邊的數字一樣），要看再打開
+  const [briefOpen, setBriefOpen] = useState(false);
   // 刪平台、刪通路的垃圾桶平常收著（就在每天打字的格子旁邊，怕按錯），按「管理」才出現："" | "ads" | "orders"
   const [manage, setManage] = useState("");
   const manageButton = (key, what) => (
@@ -2423,6 +2458,8 @@ function Dashboard() {
   // rangeEnd 預設 31，換月時會自動夾到該月天數
   const [rangeStart, setRangeStart] = useState(1);
   const [rangeEnd, setRangeEnd] = useState(31);
+  // 電腦版：老闆自己選過日期範圍沒有
+  const [rangePicked, setRangePicked] = useState(false);
   // 趨勢圖通路篩選："all" 或單一通路 key
   const [trendChannel, setTrendChannel] = useState("all");
   // 手機版專用的畫面狀態（哪一天點開、哪幾塊展開），不存檔
@@ -2650,6 +2687,7 @@ function Dashboard() {
       runningKeyRef.current = key;
       document.activeElement?.blur?.();
       setSearch("");
+      setRangePicked(false);
       setRangeStart(1);
       setRangeEnd(31);
       setActiveYear(y);
@@ -3339,10 +3377,6 @@ function Dashboard() {
     [activeYear, activeMonth]
   );
 
-  const effRangeEnd = Math.min(rangeEnd, daysInMonth);
-  const effRangeStart = Math.max(1, Math.min(rangeStart, effRangeEnd));
-  const isFullRange = effRangeStart === 1 && effRangeEnd === daysInMonth;
-
   // 當月每一天的曆法資訊（星期、假日名、是否休假日）。
   // 全檔唯一的「平日/假日」判定來源：日均統計、異常偵測、表格徽章、CSV 都吃這份，
   // 未來要加補班日規則只需改這裡
@@ -3424,6 +3458,9 @@ function Dashboard() {
     : ratioCutoffDay === todayDay - 1
     ? "算到昨天"
     : `算到 ${ratioCutoffDay} 日`;
+
+  // 左欄要打的廣告費、單數都是「1 號累計到現在」，不是一天的數字：標題旁邊寫明
+  const monthUpTo = ratioUpTo ? ratioUpTo.replace("算到", "累計到") : `${activeMonth}累計`;
 
   const ratioTotals = useMemo(() => {
     if (ratioCutoffDay == null) return totals;
@@ -3636,6 +3673,12 @@ function Dashboard() {
       calendarMonth === _today.getMonth() + 1
     );
   };
+  // 還沒自己選過範圍時，沒過完的月份先看「1 號到今天」；過了半夜會跟著變成新的今天
+  const autoRange = !rangePicked && !isPhone && _isRunningMonth(activeMonth);
+  const effRangeEnd = autoRange ? _today.getDate() : Math.min(rangeEnd, daysInMonth);
+  const effRangeStart = Math.max(1, Math.min(rangeStart, effRangeEnd));
+  const isFullRange = effRangeStart === 1 && effRangeEnd === daysInMonth;
+
   const runningMonthTab = MONTH_TABS.find((m) => _isRunningMonth(m)) || null;
   const runningDim = runningMonthTab
     ? getDaysInMonth(activeYear, runningMonthTab)
@@ -3910,6 +3953,14 @@ function Dashboard() {
       : monthPaceRate >= 90
       ? { text: "小幅落後", tone: "warn" }
       : { text: "⚠ 需注意", tone: "bad" };
+  // 當月營收大卡：落後時寫少在哪個通路；看不出是哪個通路，就寫差多少（目標比去年高時，比去年多也可能落後）
+  const monthWhy = !["bad", "warn"].includes(monthState?.tone)
+    ? ""
+    : laggardText()
+    ? `少在${laggardText()}`
+    : monthState.tone === "bad"
+    ? "比同期目標少一成以上"
+    : "比同期目標少不到一成";
   // 照去年走勢，這個月現在該做到月目標的幾 %（月、年用同一種算法；去年沒有每日資料就沒有）
   const monthDuePct =
     monthYoyBase > 0 && currentTarget > 0
@@ -4026,6 +4077,20 @@ function Dashboard() {
   const paceBase = yearDone ? "年度目標" : "現在該到的";
   const paceGapText = paceDiff === 0 ? "剛好" : `${paceDiff < 0 ? "少" : "多"} ${money(Math.abs(paceDiff))}`;
 
+  // 年度那塊最大的字：照目前走勢全年會比目標多還是少（還估不出來、或年度走完了就不用這個）
+  const annualGap =
+    projectionReady && !yearDone && annualTarget > 0 && ytd > 0 && ytdTarget > 0
+      ? projectedAnnual - annualTarget
+      : null;
+  // 目標和預估並排，大字就是兩個相減；「離目標還差」跟「每個月還要做」放在一起
+  const annualPair = annualGap !== null && gapToAnnual > 0;
+  // 剩下的日子要比去年同一段多做幾成（每個月平均要多少看不出難不難，去年 2、3 月本來就少）
+  const restLastYear = fullLastYear - ytdLastYear;
+  const restNeedPct =
+    ytdLastYear > 0 && restLastYear > 0 && gapToAnnual > 0
+      ? (gapToAnnual / restLastYear - 1) * 100
+      : null;
+
   // ROAS／MER — 歸因規則（老闆定案）：
   //   網店 ROAS = 網店營收 ÷ (Google + Meta 廣告費)
   //   蝦皮 ROAS = 蝦皮營收 ÷ 蝦皮廣告費
@@ -4073,6 +4138,61 @@ function Dashboard() {
   ]);
 
   const roasFmt = (v) => (v === null ? "—" : v.toFixed(1) + "x");
+
+  // 廣告費跟去年同月比。進行中的月份只花到昨天，拿「平均一天花多少」比才公平；
+  // 去年那個月沒有廣告費、或這個月才過幾天，就不寫
+  const adYoy = useMemo(() => {
+    const prevKey = String(Number(activeYear) - 1);
+    const prevSpend = allYears[prevKey]?.[activeMonth]?.adSpend || {};
+    const prevDays = getDaysInMonth(prevKey, activeMonth);
+    const days = ratioCutoffDay == null ? daysInMonth : ratioCutoffDay;
+    const sum = (spend, channel) =>
+      Object.keys(spend || {}).reduce(
+        (t, k) => t + (!channel || AD_ATTRIBUTION[k] === channel ? n(spend[k]) : 0),
+        0
+      );
+    const pct = (channel) => {
+      const now = sum(monthData.adSpend, channel) / days;
+      const then = sum(prevSpend, channel) / prevDays;
+      return now > 0 && then > 0 ? (now / then - 1) * 100 : null;
+    };
+    const ready = days >= (ratioCutoffDay == null ? 1 : MONTH_PROJECTION_MIN_DAYS);
+    const prevTotal = sum(prevSpend);
+    return {
+      total: ready ? pct() : null,
+      web: ready ? pct("web") : null,
+      shopee: ready ? pct("shopee") : null,
+      share:
+        prevTotal > 0 && currentChart.lastYear > 0
+          ? (prevTotal / currentChart.lastYear) * 100
+          : null,
+    };
+  }, [allYears, activeYear, activeMonth, monthData.adSpend, ratioCutoffDay, daysInMonth, currentChart.lastYear]);
+  // 廣告費少很多、營收也少的月份，直接用一句話寫出來（綠色 ROAS 只代表花得划算，不代表賣得多）
+  const adStory = (() => {
+    if (adYoy.total === null || adYoy.total > -30) return "";
+    const fell = ["web", "shopee"].filter((k) => {
+      const v = channelYoY(k, totals[k] || 0);
+      return typeof v === "number" && v <= -10;
+    });
+    return fell.length
+      ? `廣告費比去年少 ${Math.abs(adYoy.total).toFixed(0)}%，${fell.map(labelOf).join("、")}的營收也比去年少`
+      : "";
+  })();
+  // ROAS 格子裡的兩行：廣告費、營收各比去年多少
+  const roasVsLastYear = (channel) => {
+    const rev = channelYoY(channel, totals[channel] || 0);
+    if (adYoy[channel] === null || typeof rev !== "number") return null;
+    return (
+      <div className="roas-vs">
+        <div>廣告比去年 {adYoyText(adYoy[channel])}</div>
+        <div>
+          營收比去年 <b className={rev >= 0 ? "up" : "down"}>{rev > 0 ? "+" : ""}{rev}%</b>
+        </div>
+      </div>
+    );
+  };
+  const adYoyText = (v) => (v === null ? "" : `${v >= 0 ? "+" : ""}${v.toFixed(0)}%`);
 
   // 達標配速：本月剩幾天、每天要做多少才能達標
   const paceInfo = useMemo(() => {
@@ -4330,6 +4450,21 @@ function Dashboard() {
   // 表格底部總計：全月時顯示月總計，選了區間就顯示區間總計
   const displayTotals = isFullRange ? totals : rangeTotals;
 
+  // 欄名下面那行：自動的寫數字到哪一天（今天是自己先打的，不算）；手打的寫最近一次有賣是哪一天
+  const lastFilledDay = useMemo(() => {
+    const out = {};
+    monthData.rows.forEach((r) => {
+      if (r.day > daysInMonth) return;
+      monthData.dynamicChannels.forEach((k) => {
+        if (n(r[k]) !== 0) out[k] = Math.max(out[k] || 0, r.day);
+      });
+      FIXED_CHANNELS.forEach(({ key }) => {
+        if (r.day !== todayDay && String(r[key] ?? "").trim() !== "") out[key] = Math.max(out[key] || 0, r.day);
+      });
+    });
+    return out;
+  }, [monthData.rows, monthData.dynamicChannels, daysInMonth, todayDay]);
+
   // 每一欄「最長的那個數字」有幾個字（含千分位）。輸入框寬度是 100%，表格一擠就會被壓到
   // 比數字還窄、尾數被切掉（實測 768px 時 11,580 顯示成 11,58；1281–1296px 的桌機也有 6 格）。
   // 這個字數經 CSS 變數 --min-ch 變成該欄輸入框的最小寬度：只有真的放不下的那幾欄會被撐開，
@@ -4382,7 +4517,7 @@ function Dashboard() {
   // 異常偵測 — 平日/假日（含國定假日）分開比較基準，
   // 避免正常的週末或連假高峰被誤標「異常高」；
   // 「無營收」只標記已過去的日期，未來日期不視為異常
-  const anomalyFlags = useMemo(() => {
+  const [anomalyFlags, anomalyTexts] = useMemo(() => {
     const { calendarYear, calendarMonth } = getCalendarYearMonth(
       activeYear,
       activeMonth
@@ -4410,7 +4545,7 @@ function Dashboard() {
         total: rowTotal(row, currentChannels),
       }));
     const withRevenue = dailyTotals.filter((d) => d.total > 0);
-    if (withRevenue.length < 3) return {};
+    if (withRevenue.length < 3) return [{}, {}];
     const avgOf = (list) =>
       list.length ? list.reduce((s, d) => s + d.total, 0) / list.length : 0;
     const avgAll = avgOf(withRevenue);
@@ -4420,8 +4555,10 @@ function Dashboard() {
     const avgWeekday = weekdayDays.length >= 3 ? avgOf(weekdayDays) : avgAll;
     const avgOffday = offDays.length >= 3 ? avgOf(offDays) : avgAll;
     const flags = {};
+    const texts = {};
     dailyTotals.forEach((d) => {
       const base = d.isOff ? avgOffday : avgWeekday;
+      const who = (d.isOff ? offDays : weekdayDays).length >= 3 ? (d.isOff ? "假日" : "平日") : "平均";
       if (
         d.total === 0 &&
         d.day <= lastFlaggableDay &&
@@ -4430,11 +4567,13 @@ function Dashboard() {
         flags[d.day] = "zero";
       } else if (d.total > base * 2.2) {
         flags[d.day] = "spike";
+        texts[d.day] = `▲ ${who} ${(d.total / base).toFixed(1)}倍`;
       } else if (d.total > 0 && d.total < base * 0.3) {
         flags[d.day] = "low";
+        texts[d.day] = `▼ ${who} ${Math.max(1, Math.round((d.total / base) * 10))}成`;
       }
     });
-    return flags;
+    return [flags, texts];
   }, [
     monthData.rows,
     daysInMonth,
@@ -4447,24 +4586,6 @@ function Dashboard() {
   ]);
 
   // 月份頁籤資料指示點：該月任一儲存格有值就亮
-  const monthsWithData = useMemo(() => {
-    const set = new Set();
-    const yearState = allYears[activeYear];
-    if (!yearState) return set;
-    MONTH_TABS.forEach((m) => {
-      const md = yearState[m];
-      if (
-        md &&
-        (md.rows || []).some((r) =>
-          Object.keys(r).some(
-            (k) => k !== "day" && String(r[k] ?? "").trim() !== ""
-          )
-        )
-      )
-        set.add(m);
-    });
-    return set;
-  }, [allYears, activeYear]);
 
   // 聚焦顯示原始數字並全選；失焦回千分位顯示。
   // 同時開啟新的「編輯階段」：復原(Ctrl+Z)以一次聚焦到失焦為一步
@@ -4759,6 +4880,7 @@ function Dashboard() {
   const showAllDaysFor = (from, to) => {
     if (search) setSearch("");
     if (from < effRangeStart || to > effRangeEnd) {
+      setRangePicked(true);
       setRangeStart(1);
       setRangeEnd(31);
     }
@@ -4774,6 +4896,8 @@ function Dashboard() {
     const day = y.getDate();
     // 正在搜尋、或選的日期區間不含昨天時，那一列不在表格裡，按了會像沒反應
     showAllDaysFor(day, day);
+    // 換回沒選過的樣子：沒過完的月份看 1 號到今天，其他月份看整個月，要找的那天一定在裡面
+    if (day < effRangeStart || day > effRangeEnd) setRangePicked(false);
     setTimeout(() => {
       const el = tableRef.current?.querySelector(
         `tbody .cell-input[data-day="${day}"]${offset ? '[data-ch="web"]' : ""}`
@@ -4927,11 +5051,14 @@ function Dashboard() {
             />
           }
           cursor={{ fill: tc.goldGlow }}
+          offset={phone ? 10 : 24}
         />
-        {/* 去年那條線先墊一圈底色再畫：線壓在長條上時才分得出來 */}
+        {/* 去年那條線先墊一圈底色再畫：線壓在長條上時才分得出來。
+            三條線都不要動畫：recharts 會把線長記在開頁那一刻，視窗拖到大螢幕、圖變大之後線就斷在半路 */}
         <Line
           type="monotone"
           dataKey="lastYear"
+          isAnimationActive={false}
           stroke={tc.bgSurface}
           strokeWidth={phone ? 5 : 6}
           dot={false}
@@ -4941,6 +5068,7 @@ function Dashboard() {
         <Line
           type="monotone"
           dataKey="lastYear"
+          isAnimationActive={false}
           stroke={tc.gold}
           strokeWidth={2}
           dot={{ r: 3, fill: tc.gold, stroke: tc.bgSurface, strokeWidth: 1.5 }}
@@ -4949,6 +5077,9 @@ function Dashboard() {
         <Line
           type="monotone"
           dataKey="target"
+          isAnimationActive={false}
+          // 成長率 0 時跟去年那條完全重疊，疊著會變成一段段的灰點；提示框還要讀它的數字，所以只藏不拿掉
+          strokeOpacity={Number(targetGrowthRate) === 0 ? 0 : 1}
           stroke={tc.goldDim}
           strokeWidth={1.2}
           dot={false}
@@ -5703,6 +5834,7 @@ function Dashboard() {
           --bg-hover: #383733;
           --border: rgba(240,238,230,0.08);
           --border-bright: rgba(240,238,230,0.15);
+          --field-line: rgba(240,238,230,0.22);
           --gold: #F0EEE6;
           --on-gold: #1F1E1D;
           --gold-dim: #C2C0B6;
@@ -5736,6 +5868,7 @@ function Dashboard() {
           --bg-hover: #F9F8F6;
           --border: rgba(28,28,30,0.08);
           --border-bright: rgba(28,28,30,0.14);
+          --field-line: rgba(28,28,30,0.22);
           --gold: #1C1C1E;
           --on-gold: #FFFFFF;
           --gold-dim: #5C5C60;
@@ -5891,7 +6024,7 @@ function Dashboard() {
         .kpi-card.primary::before { background: var(--gold); }
         .kpi-card.soft::before { background: var(--gold); }
         .kpi-card.neutral::before { background: var(--gold); }
-        .kpi-head { display: flex; align-items: center; gap: calc(12 * var(--u)); margin-bottom: calc(14 * var(--u)); }
+        .kpi-head { display: flex; align-items: center; gap: calc(12 * var(--u)); margin-bottom: calc(10 * var(--u)); }
         .icon-box {
           width: max(32px, calc(42 * var(--u))); height: max(32px, calc(42 * var(--u)));
           display: flex; align-items: center; justify-content: center;
@@ -5901,7 +6034,7 @@ function Dashboard() {
           border: 1px solid var(--border);
         }
         .kpi-title { font-size: max(12px, calc(18 * var(--t))); font-weight: 700; color: var(--text-secondary); }
-        .kpi-helper { font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); margin-top: 2px; font-family: 'Noto Sans TC', -apple-system, sans-serif; }
+        .kpi-helper { font-size: max(12px, calc(16 * var(--t))); color: var(--text-dim); margin-top: 2px; font-family: 'Noto Sans TC', -apple-system, sans-serif; }
         .kpi-value {
           font-family: 'Noto Sans TC', sans-serif;
           font-size: max(12px, calc(50 * var(--t))); line-height: .95;
@@ -5913,10 +6046,30 @@ function Dashboard() {
         .kpi-main { display: flex; align-items: center; gap: calc(16 * var(--u)); }
         .kpi-main .exec-pill { flex: 0 0 auto; white-space: nowrap; }
         .kpi-delta {
-          margin-top: calc(14 * var(--u));
+          margin-top: calc(11 * var(--u));
           font-family: 'Noto Sans TC', -apple-system, sans-serif;
           font-size: max(12px, calc(18 * var(--t))); font-weight: 700;
-          display: inline-flex; align-items: center; gap: calc(6 * var(--u));
+          display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px calc(14 * var(--u));
+        }
+        .kpi-why { font-size: max(15px, calc(18 * var(--t))); font-weight: 400; color: var(--text-secondary); }
+        .kpi-helper b { font-weight: 700; font-size: 1.07em; line-height: 1; color: var(--text-primary); }
+        .kpi-bar {
+          display: flex; align-items: center; gap: calc(12 * var(--u));
+          margin-top: calc(10 * var(--u)); min-height: max(20px, calc(24 * var(--u)));
+          font-size: max(14px, calc(16 * var(--t))); color: var(--text-secondary); white-space: nowrap;
+        }
+        .kpi-bar em { font-style: normal; }
+        .kpi-bar b { color: var(--text-primary); font-weight: 700; }
+        .kpi-bar span::before { content: ""; display: inline-block; width: 3px; height: .85em; margin-right: 6px; border-radius: 2px; background: var(--red); vertical-align: -1px; }
+        .kpi-track { position: relative; flex: 1 1 auto; min-width: 40px; height: max(8px, calc(10 * var(--u))); border-radius: 99px; background: var(--border); }
+        .kpi-track i { display: block; height: 100%; border-radius: 99px; background: var(--gold); }
+        .kpi-track u { position: absolute; top: -4px; bottom: -4px; width: 3px; margin-left: -1px; border-radius: 2px; background: var(--red); }
+        /* 窄視窗「少在…」會排到第二行：每個月都留兩行，換月份下面才不會跳；標籤放不下就換行，不可切掉 */
+        @media (min-width: 601px) and (max-width: 1099px) {
+          .kpi-card.soft .kpi-delta { min-height: 3.2em; align-content: flex-start; }
+          .kpi-main { flex-wrap: wrap; row-gap: 8px; }
+          .kpi-bar { flex-wrap: wrap; justify-content: space-between; row-gap: 6px; }
+          .kpi-track { order: 1; flex: 1 0 100%; }
         }
         .kpi-delta.green { color: var(--green); }
         .kpi-delta.red { color: var(--red); }
@@ -5928,7 +6081,7 @@ function Dashboard() {
         .section-header { display: flex; justify-content: space-between; gap: calc(16 * var(--u)); align-items: flex-start; margin-bottom: calc(16 * var(--u)); }
         .section-title-row { display: flex; align-items: center; gap: calc(8 * var(--u)); color: var(--gold); }
         .section-title-row h2 { margin: 0; font-size: max(12px, calc(20 * var(--t))); font-weight: 800; color: var(--text-primary); }
-        .section-header p { margin: calc(5 * var(--u)) 0 0; font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); font-family: 'Noto Sans TC', -apple-system, sans-serif; }
+        .section-header p { margin: calc(5 * var(--u)) 0 0; font-size: max(12px, calc(16 * var(--t))); color: var(--text-dim); font-family: 'Noto Sans TC', -apple-system, sans-serif; }
 
         /* 自動/手動欄位標示與提醒 */
         .auto-chip {
@@ -5976,6 +6129,9 @@ function Dashboard() {
           white-space: nowrap;
         }
 
+        /* 說明小字深一階（手機版不套這個容器裡的規則） */
+        .container { --text-dim: #45454B; --text-secondary: #4A4A50; }
+        [data-theme="dark"] .container { --text-dim: #BAB8AE; --text-secondary: #CDCBC1; }
         /* ── Trend Layout ── */
         /* 左卡與右卡底部切齊：圖表固定 380 不長高，
            右側統計卡欄以 space-between 分散、最後一張貼齊卡底 */
@@ -5996,22 +6152,13 @@ function Dashboard() {
           border-color: var(--gold);
         }
         .tab-year { align-self: center; padding: 0 calc(2 * var(--u)) 0 calc(6 * var(--u)); font-size: max(12px, calc(15 * var(--t))); font-weight: 700; color: var(--text-dim); white-space: nowrap; }
-        .tab-dot {
-          display: inline-block;
-          width: calc(5 * var(--u)); height: calc(5 * var(--u));
-          border-radius: 999px;
-          background: currentColor;
-          opacity: .85; /* 深色主題下 .5 幾乎不可見 */
-          margin-left: calc(5 * var(--u));
-          vertical-align: 2px;
-        }
-
         .lg { display: inline-block; width: 14px; height: 14px; margin: 0 6px 0 0; border-radius: 3px; vertical-align: -2px; }
         .lg.line { height: 3px; vertical-align: 4px; background: var(--text-primary); }
         .lg.next { border: 1.5px dashed var(--text-dim); }
         .lg.goal { height: 0; border-top: 2px dashed var(--text-dim); border-radius: 0; vertical-align: 4px; }
         .lg-item { margin-right: 16px; white-space: nowrap; }
-        .right-stack { display: flex; flex-direction: column; gap: calc(12 * var(--u)); justify-content: space-between; min-width: 0; }
+        /* 高度跟著左邊圖表的上限走（圖表 520＋上緣 4），三張卡的底跟圖表切齊；圖表上限改了這裡要一起改 */
+        .right-stack { display: flex; flex-direction: column; gap: calc(12 * var(--u)); justify-content: space-between; min-width: 0; min-height: min-content; max-height: calc(524 * var(--u)); }
         .stat-soft {
           border-radius: calc(14 * var(--u)); padding: calc(16 * var(--u)) calc(16 * var(--u)) calc(16 * var(--u)) calc(20 * var(--u));
           border: 1px solid var(--border);
@@ -6028,14 +6175,6 @@ function Dashboard() {
           border-radius: calc(14 * var(--u)) 0 0 calc(14 * var(--u));
           background: var(--border);
         }
-        /* 左邊的色條只代表好壞：綠＝正常、黃＝小幅落後、紅＝需注意；其他卡片不上色 */
-        .stat-soft.state-good::before { background: var(--green); }
-        .stat-soft.state-warn::before { background: var(--warn); }
-        .stat-soft.state-bad::before { background: var(--red); }
-        .stat-soft.state-good .stat-value { color: var(--green); }
-        .stat-soft.state-warn .stat-value { color: var(--warn); }
-        .stat-soft.state-bad .stat-value { color: var(--red); }
-        .stat-soft[class*="state-"]::before { width: 5px; }
         .stat-label { display: flex; align-items: center; gap: calc(7 * var(--u)); font-size: max(12px, calc(16 * var(--t))); font-weight: 700; color: var(--text-secondary); }
         .stat-value {
           margin-top: calc(6 * var(--u));
@@ -6043,7 +6182,7 @@ function Dashboard() {
           font-size: max(12px, calc(28 * var(--t))); font-weight: 700; color: var(--text-primary);
           letter-spacing: 0; overflow-wrap: anywhere;
         }
-        .stat-note { margin-top: calc(5 * var(--u)); font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); font-family: 'Noto Sans TC', -apple-system, sans-serif; line-height: 1.5; }
+        .stat-note { margin-top: calc(5 * var(--u)); font-size: max(12px, calc(16 * var(--t))); color: var(--text-dim); font-family: 'Noto Sans TC', -apple-system, sans-serif; line-height: 1.5; }
 
         /* ── Executive Summary ── */
         /* 右卡底部對齊：摘要卡彈性吸收多餘高度，讓目標成長/年度配速
@@ -6051,7 +6190,11 @@ function Dashboard() {
         .exec-card { display: flex; flex-direction: column; }
         .exec-card .exec-summary { flex: 1 1 auto; }
         .exec-summary { display: flex; flex-direction: column; gap: calc(10 * var(--u)); min-width: 0; }
-        .exec-summary .exec-brief { flex: 1 1 auto; }
+        .exec-summary .exec-brief.open { flex: 1 1 auto; }
+        /* 摘要收著時，多出來的高度分給上面那一大格和最下面兩格，底部照樣跟左邊切齊 */
+        .exec-summary:has(.exec-brief:not(.open)) .exec-hero { flex: 1 1 auto; display: flex; flex-direction: column; justify-content: space-between; }
+        .exec-summary:has(.exec-brief:not(.open)) .exec-side { flex: 1 1 auto; }
+        .exec-brief:not(.open) .exec-brief-head { margin-bottom: 0; }
         .exec-hero {
           border: 1px solid var(--border); border-radius: calc(16 * var(--u));
           padding: calc(16 * var(--u)); background: var(--bg-elevated);
@@ -6064,7 +6207,6 @@ function Dashboard() {
           font-size: max(12px, calc(38 * var(--t))); line-height: .95; font-weight: 700;
           color: var(--gold-bright); letter-spacing: 0; overflow-wrap: anywhere;
         }
-        .exec-hero-note { margin-top: calc(8 * var(--u)); font-size: max(12px, calc(15 * var(--t))); line-height: 1.45; color: var(--text-secondary); }
         .exec-pill {
           border-radius: calc(8 * var(--u)); padding: calc(6 * var(--u)) calc(12 * var(--u));
           font-family: 'Noto Sans TC', -apple-system, sans-serif;
@@ -6104,6 +6246,7 @@ function Dashboard() {
           display: flex; justify-content: space-between;
           align-items: center; gap: calc(10 * var(--u)); margin-bottom: calc(6 * var(--u));
         }
+        .exec-brief-head .summary-label { margin-right: auto; }
         .exec-brief-head .btn-add { padding: 0 calc(14 * var(--u)); }
         .exec-brief-text {
           font-size: max(12px, calc(16 * var(--t)));
@@ -6132,7 +6275,7 @@ function Dashboard() {
           overflow-wrap: anywhere;
         }
         .summary-value.soft { color: var(--text-secondary); font-size: max(12px, calc(25 * var(--t))); font-weight: 700; line-height: 1.02; word-break: break-word; }
-        .summary-note { margin-top: calc(6 * var(--u)); font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); line-height: 1.5; }
+        .summary-note { margin-top: calc(6 * var(--u)); font-size: max(12px, calc(16 * var(--t))); color: var(--text-dim); line-height: 1.5; }
 
         /* ── Input ── */
         .input {
@@ -6227,7 +6370,7 @@ function Dashboard() {
         .rank-name { font-weight: 700; font-size: max(12px, calc(18 * var(--t))); }
         .rank-right { text-align: right; }
         .rank-right .v1 { font-family: 'Noto Sans TC', sans-serif; font-weight: 700; color: var(--text-primary); font-size: max(12px, calc(20 * var(--t))); }
-        .rank-right .v2 { font-family: 'Noto Sans TC', sans-serif; font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); white-space: nowrap; }
+        .rank-right .v2 { font-family: 'Noto Sans TC', sans-serif; font-size: max(12px, calc(16 * var(--t))); color: var(--text-dim); white-space: nowrap; }
         .rank-yoy { margin-left: calc(10 * var(--u)); }
         .rank-yoy b { font-weight: 700; }
         .rank-yoy .up { color: var(--green); }
@@ -6236,7 +6379,7 @@ function Dashboard() {
         /* ── ROAS Strip ── */
         .roas-strip {
           display: grid;
-          grid-template-columns: repeat(auto-fit,minmax(calc(190 * var(--u)),1fr));
+          grid-template-columns: repeat(auto-fit,minmax(calc(170 * var(--u)),1fr));
           gap: calc(10 * var(--u));
           margin-bottom: calc(12 * var(--u));
         }
@@ -6264,9 +6407,14 @@ function Dashboard() {
         .stat-note, .summary-note, .roas-note { white-space: pre-line; }
         .roas-note {
           margin-top: 3px;
-          font-size: max(12px, calc(14 * var(--t)));
+          font-size: max(12px, calc(16 * var(--t)));
           color: var(--text-dim);
           font-family: 'Noto Sans TC', -apple-system, sans-serif; line-height: 1.5; }
+        .roas-vs { margin-top: 2px; font-size: max(12px, calc(16 * var(--t))); line-height: 1.5; font-weight: 600; color: var(--text-primary); }
+        .roas-vs .up { color: var(--green); }
+        .roas-vs .down { color: var(--red); }
+        /* 中間那張有的月份兩行、有的一行：一律留兩行，換月份時下面才不會跳 */
+        .right-stack > :nth-child(2) .stat-note { min-height: 3em; }
         .roas-value.soft { color: var(--text-dim); }
         .roas-value.text { font-family: 'Noto Sans TC', -apple-system, sans-serif; font-size: max(14px, calc(20 * var(--t))); line-height: calc(37 * var(--t)); color: var(--text-secondary); }
         /* 最後一排缺一格時，第一格（整體）佔兩格，不留洞 */
@@ -6275,11 +6423,14 @@ function Dashboard() {
         .roas-value.bad { color: var(--red); }
 
         /* ── Cost List ── */
+        .cost-total { text-align: right; }
+        .cost-total strong { display: block; font-size: max(12px, calc(28 * var(--t))); font-weight: 700; line-height: 1.15; color: var(--gold); }
+        .cost-total span { font-size: max(14px, calc(16 * var(--t))); color: var(--text-secondary); white-space: nowrap; }
         .cost-list { display: grid; gap: calc(10 * var(--u)); grid-template-columns: repeat(auto-fit,minmax(calc(380 * var(--u)),1fr)); }
         .cost-item { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: calc(14 * var(--u)); padding: calc(14 * var(--u)); }
         .cost-head { display: flex; justify-content: space-between; gap: calc(12 * var(--u)); align-items: center; margin-bottom: calc(10 * var(--u)); }
         .cost-title { font-weight: 800; color: var(--text-primary); font-size: max(12px, calc(17 * var(--t))); }
-        .cost-sub { font-family: 'Noto Sans TC', -apple-system, sans-serif; font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); margin-top: 3px; }
+        .cost-sub { font-family: 'Noto Sans TC', -apple-system, sans-serif; font-size: max(12px, calc(16 * var(--t))); color: var(--text-dim); margin-top: 3px; }
         .inline-actions { display: flex; align-items: center; gap: calc(6 * var(--u)); flex: 0 0 auto; }
         .icon-btn {
           border: 1px solid var(--border);
@@ -6293,8 +6444,8 @@ function Dashboard() {
         .icon-btn.ghost:hover, .icon-btn.ghost:focus-visible { opacity: 1; background: var(--red-dim); color: var(--red); }
         .order-row .icon-btn.ghost { margin: 0; }
         .icon-btn:hover { background: var(--red-dim); color: var(--red); border-color: rgba(239,68,68,0.3); }
-        .progress { height: calc(8 * var(--u)); background: var(--bg-deep); border-radius: 999px; overflow: hidden; }
-        .progress > div { height: 100%; background: var(--gold-dim); border-radius: 999px; transition: width .3s ease; }
+        .progress { height: calc(8 * var(--u)); background: var(--bg-deep); border-radius: 3px; overflow: hidden; }
+        .progress > div { height: 100%; background: var(--gold-dim); border-radius: 3px; transition: width .3s ease; }
 
         /* ── Big Table Section ── */
         .big-table-card { overflow: hidden; }
@@ -6308,7 +6459,7 @@ function Dashboard() {
           margin: 0;
           font-size: max(12px, calc(28 * var(--t))); font-weight: 900; letter-spacing: -0.03em;
         }
-        .big-header-note { margin-top: calc(5 * var(--u)); font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); font-family: 'Noto Sans TC', -apple-system, sans-serif; }
+        .big-header-note { margin-top: calc(5 * var(--u)); font-size: max(12px, calc(16 * var(--t))); color: var(--text-dim); font-family: 'Noto Sans TC', -apple-system, sans-serif; }
         .big-header-right { text-align: right; min-width: calc(300 * var(--u)); }
         .header-actions {
           display: flex;
@@ -6331,14 +6482,7 @@ function Dashboard() {
         .sidebar-box.white { background: var(--bg-surface); }
         .sidebar-head { display: flex; justify-content: space-between; align-items: center; gap: calc(10 * var(--u)); margin-bottom: calc(12 * var(--u)); }
         .sidebar-title { display: flex; align-items: center; gap: calc(7 * var(--u)); font-size: max(12px, calc(18 * var(--t))); font-weight: 800; color: var(--text-secondary); }
-        .small-chip {
-          border: 1px solid var(--border);
-          background: var(--bg-deep);
-          color: var(--gold);
-          border-radius: calc(8 * var(--u)); padding: calc(5 * var(--u)) calc(10 * var(--u));
-          font-family: 'Noto Sans TC', sans-serif;
-          font-size: max(12px, calc(16 * var(--t))); font-weight: 700;
-        }
+        .spend-auto { margin: calc(-4 * var(--u)) 0 calc(12 * var(--u)); font-size: max(14px, calc(16 * var(--t))); line-height: 1.5; color: var(--text-dim); }
         .spend-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(calc(160 * var(--u)),1fr)); gap: calc(10 * var(--u)); }
         .mini-card {
           background: var(--bg-surface);
@@ -6361,6 +6505,8 @@ function Dashboard() {
           display: inline-flex; align-items: center; gap: calc(5 * var(--u));
           cursor: pointer; transition: .16s ease; flex: 0 0 auto; min-height: max(32px, calc(44 * var(--u))); }
         .btn-add:hover { background: var(--gold-glow); border-color: var(--gold-dim); }
+        .btn-add.solid { background: var(--gold); border-color: var(--gold); color: var(--on-gold); }
+        .btn-add.solid:hover { opacity: .88; background: var(--gold); border-color: var(--gold); }
         .btn-add:disabled { opacity: .35; cursor: not-allowed; }
         .btn-add:disabled:hover { background: var(--bg-surface); border-color: var(--border); }
 
@@ -6386,7 +6532,7 @@ function Dashboard() {
         .order-row .channel-name { font-size: max(12px, calc(16 * var(--t))); font-weight: 800; color: var(--text-secondary); min-width: 0; }
         .fixed-badge { width: calc(44 * var(--u)); height: 1px; }
 
-        .sidebar-title small { font-size: max(12px, calc(15 * var(--t))); font-weight: 600; color: var(--text-dim); }
+        .sidebar-title small { font-size: max(12px, calc(16 * var(--t))); font-weight: 600; color: var(--text-dim); }
         .orders-stats {
           display: grid; grid-template-columns: repeat(2,minmax(0,1fr));
           gap: calc(10 * var(--u)); border-top: 1px solid var(--border);
@@ -6468,18 +6614,16 @@ function Dashboard() {
         .range-bar .tab-btn { padding: 0 calc(16 * var(--u)); }
         .range-compare {
           margin-left: auto;
-          display: flex; flex-wrap: wrap; gap: calc(6 * var(--u)); align-items: center;
+          display: flex; flex-wrap: wrap; gap: calc(4 * var(--u)) calc(26 * var(--u)); align-items: center;
         }
         .range-chip {
           display: inline-flex; align-items: center; gap: calc(6 * var(--u));
-          border: 1px solid var(--border); border-radius: calc(8 * var(--u));
-          background: var(--bg-elevated);
-          padding: calc(8 * var(--u)) calc(12 * var(--u));
+          padding: calc(3 * var(--u)) 0;
           font-family: 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: max(12px, calc(16 * var(--t))); font-weight: 700; color: var(--text-secondary);
+          font-size: max(12px, calc(17 * var(--t))); font-weight: 600; color: var(--text-secondary);
         }
         .range-group { flex: 0 0 100%; display: flex; flex-wrap: wrap; gap: inherit; min-width: 0; }
-        .range-tail { align-self: center; font-size: max(12px, calc(15 * var(--t))); color: var(--text-dim); white-space: nowrap; }
+        .range-tail { align-self: center; font-size: max(12px, calc(16 * var(--t))); color: var(--text-dim); white-space: nowrap; }
         .range-chip strong { color: var(--text-primary); font-weight: 800; }
         .range-chip .up { color: var(--green); }
         .range-chip .down { color: var(--red); }
@@ -6513,7 +6657,7 @@ function Dashboard() {
           position: sticky; top: 0; z-index: 2;
           background: var(--bg-elevated);
           border-bottom: 1px solid var(--border);
-          padding: calc(13 * var(--u)) calc(10 * var(--u)); text-align: center;
+          padding: calc(13 * var(--u)) calc(15 * var(--u)) calc(13 * var(--u)) calc(6 * var(--u)); text-align: right;
           font-family: 'Noto Sans TC', -apple-system, sans-serif;
           font-weight: 700; font-size: max(12px, calc(16 * var(--t)));
           color: var(--text-dim);
@@ -6567,7 +6711,7 @@ function Dashboard() {
         .cell-input {
           min-width: calc(var(--min-ch, 0) * 1ch + 2px + 16 * var(--u));
           width: 100%; height: max(32px, calc(44 * var(--u))); border-radius: calc(8 * var(--u));
-          border: 1px solid var(--border);
+          border: 1px solid var(--field-line);
           background: var(--bg-surface);
           padding: 0 calc(8 * var(--u)); text-align: right;
           font-family: 'Noto Sans TC', sans-serif;
@@ -6648,10 +6792,10 @@ function Dashboard() {
 
         .footer-note {
           margin-top: calc(12 * var(--u));
-          display: flex; align-items: center; gap: calc(7 * var(--u));
-          color: var(--text-dim);
+          display: flex; flex-wrap: wrap; align-items: center; gap: calc(6 * var(--u)) calc(22 * var(--u));
+          color: var(--text-secondary);
           font-family: 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: max(12px, calc(15 * var(--t)));
+          font-size: max(14px, calc(16 * var(--t)));
         }
 
         /* ── Tooltip (always dark, both themes) ── */
@@ -6690,6 +6834,7 @@ function Dashboard() {
         }
         .month-start-hint .btn-add { margin-left: auto; flex: 0 0 auto; }
 
+        .th-sub { display: block; min-height: 1.4em; font-size: max(12px, calc(14 * var(--t))); font-weight: 600; line-height: 1.4; color: var(--text-dim); white-space: nowrap; }
         .tooltip-month {
           font-family: 'Noto Sans TC', sans-serif;
           font-size: 20px;
@@ -6823,10 +6968,14 @@ function Dashboard() {
         .btn-add svg { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
         .section-title-row svg, .icon-box svg { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
         .stat-label svg, .sidebar-title svg, .container .sync-badge svg, .theme-toggle svg { width: calc(17 * var(--u)); height: calc(17 * var(--u)); }
-        .container .tooltip-card { min-width: 300px; font-size: 16px; }
+        .container .tooltip-card { min-width: 0; padding: 14px 16px; font-size: 16px; }
+        .container .tooltip-list { gap: 6px; }
+        .container .tooltip-yoy-box { margin: 0; padding: 0; border: 0; background: none; gap: 16px; }
+        .container .tooltip-yoy-box .yoy-pos, .container .tooltip-yoy-box .yoy-neg { padding: 0 8px; }
+        .container .tooltip-label-dot.actual { background: #A3A3A0; }
         .container .tooltip-running { font-size: 14px; }
         .container .sync-badge { font-family: 'Noto Sans TC', -apple-system, sans-serif; }
-        .container .tooltip-month { font-family: 'Noto Sans TC', sans-serif; font-size: 22px; }
+        .container .tooltip-month { font-family: 'Noto Sans TC', sans-serif; font-size: 18px; margin-bottom: 8px; padding-bottom: 8px; }
         .container .tooltip-label, .container .tooltip-yoy-box { font-size: 16px; }
         .container .tooltip-val { font-size: 18px; }
         .container .yoy-pos, .container .yoy-neg { font-size: 18px; }
@@ -6869,43 +7018,6 @@ function Dashboard() {
           border-color: var(--gold-dim);
           background: var(--bg-hover);
         }
-        /* 滑鼠移上去時底色變亮，深色主題的「DARK」小字對比掉到 4.46（差一點不到 4.5） */
-        .theme-toggle:hover .toggle-label { color: var(--text-secondary); }
-        .toggle-track {
-          width: 44px;
-          height: 24px;
-          border-radius: 999px;
-          background: var(--bg-elevated);
-          border: 1px solid var(--border);
-          position: relative;
-          transition: .25s ease;
-        }
-        [data-theme="light"] .toggle-track {
-          background: var(--gold);
-          border-color: var(--gold);
-        }
-        .toggle-thumb {
-          position: absolute;
-          top: 2px;
-          left: 2px;
-          width: 18px;
-          height: 18px;
-          border-radius: 999px;
-          background: var(--gold);
-          transition: .25s ease;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.3);
-        }
-        [data-theme="light"] .toggle-thumb {
-          left: 22px;
-          background: #FFFFFF;
-        }
-        .toggle-label {
-          font-family: 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: max(12px, calc(15 * var(--t)));
-          font-weight: 700;
-          color: var(--text-dim);
-          user-select: none;
-        }
 
         /* ── Light mode overrides ──
            大部分顏色由 CSS 變數自動切換，這裡只留變數蓋不到的例外 */
@@ -6920,7 +7032,6 @@ function Dashboard() {
         [data-theme="light"] .table-wrap { background: var(--bg-surface); }
         [data-theme="light"] .stat-box { background: var(--bg-elevated); }
         [data-theme="light"] .rank-num { background: var(--bg-elevated); }
-        [data-theme="light"] .small-chip { background: var(--bg-elevated); }
         [data-theme="light"] .progress { background: var(--bg-elevated); }
         [data-theme="light"] tbody tr.row-today .sticky-left { background: var(--row-today-bg); }
         /* 角落表頭底色需與表頭列一致（淺色 .sticky-left 覆寫會造成白色接縫） */
@@ -6962,10 +7073,11 @@ function Dashboard() {
            ——手機（≤600）與桌機（≥1100）一條規則都不受影響（wr_app_css_check.mjs 會擋）。 */
         @media (min-width: 601px) and (max-width: 1099px) {
           .right-stack .stat-soft { justify-content: flex-start; }
-          /* 趨勢圖下方四張統計卡：先 2×2（≥901 再排成一列四張） */
+          .right-stack { max-height: none; }
+          /* 趨勢圖下方三張統計卡排成一列（≤700 放不下：第一張獨佔一行） */
           .right-stack {
             display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-columns: repeat(3, minmax(0, 1fr));
             gap: 12px;
           }
           /* 營收結構：甜甜圈在左、通路排名在右（原本上下疊，光這塊就 689px） */
@@ -6986,6 +7098,8 @@ function Dashboard() {
         @media (min-width: 601px) and (max-width: 700px) {
           /* 右邊只剩兩百多 px，通路名稱會跟金額疊在一起：改成甜甜圈在上、排名在下 */
           .pie-layout { grid-template-columns: minmax(0, 1fr); }
+          .right-stack { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .right-stack > :first-child { grid-column: 1 / -1; }
         }
         @media (min-width: 601px) and (max-width: 900px) {
           /* KPI 跟手機同一套階層：年度累計獨佔一行，當月營收與年度目標並排 */
@@ -7010,9 +7124,6 @@ function Dashboard() {
              （901 → 30.6px、1099 → 37.4px） */
           .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
           .kpi-value { font-size: clamp(28px, 3.4vw, 44px); }
-          /* 統計卡四張一排；每張內寬最窄 161px，24px 的「-$1,949,427」要 158px 太貼，收到 22px */
-          .right-stack { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-          .stat-value { font-size: 22px; }
           /* 通路排名兩欄（右側寬度 ≥546px） */
           .rank-list {
             display: grid;
@@ -7033,7 +7144,7 @@ function Dashboard() {
           .table-scroll { max-height: calc(980 * var(--u)); }
           table, .cell-input, .tfoot-number { font-size: max(12px, calc(17.5 * var(--t))); }
           .cell-input { padding: 0 calc(7 * var(--u)) 0 2px; min-width: calc(var(--min-ch, 0) * 1ch + 4px + 7 * var(--u)); }
-          thead th { padding-left: 2px; padding-right: 2px; }
+          thead th { padding-left: 2px; padding-right: calc(7 * var(--u) + 3px); }
           tbody td { padding-left: 2px; padding-right: 2px; }
           tfoot td { padding-left: 2px; padding-right: calc(10 * var(--u)); }
           .sticky-left, thead th.sticky-left, .tfoot-left { padding-left: calc(12 * var(--u)); }
@@ -7062,19 +7173,22 @@ function Dashboard() {
           .fixed-badge { width: max(34px, calc(44 * var(--u))); }
           /* ── 圖表 ── 右邊「目標與摘要」比較高，圖跟著長一點；再高第一屏就看不到月份字 */
           .trend-chart-box { max-height: calc(600 * var(--u)) !important; }
+          .right-stack { max-height: calc(604 * var(--u)); }
           .pie-center .big { font-size: max(12px, calc(22 * var(--u))); }
           /* 提示框要跟著縮：圖變窄後，照原本 300px 寬會蓋住正在指的那根長條 */
-          .container .tooltip-card { min-width: calc(290 * var(--u)); padding: calc(18 * var(--u)) calc(20 * var(--u)); font-size: max(12px, calc(16 * var(--t))); }
-          .container .tooltip-month { font-size: calc(22 * var(--t)); margin-bottom: calc(14 * var(--u)); padding-bottom: calc(12 * var(--u)); }
+          .container .tooltip-card { padding: calc(14 * var(--u)) calc(16 * var(--u)); font-size: max(12px, calc(16 * var(--t))); }
+          .container .tooltip-month { font-size: calc(18 * var(--t)); margin-bottom: 6px; padding-bottom: 6px; }
           .container .tooltip-label, .container .tooltip-yoy-box { font-size: max(12px, calc(16 * var(--t))); }
-          .container .tooltip-yoy-box { padding: calc(10 * var(--u)) calc(14 * var(--u)); }
           .container .tooltip-val, .container .yoy-pos, .container .yoy-neg { font-size: calc(18 * var(--t)); }
           .container .tooltip-running { font-size: 12px; }
           /* ── 放得下的地方字不要縮那麼多 ── */
-          .kpi-helper, .container .sync-badge, .toggle-label, .section-header p { font-size: max(13.5px, calc(15 * var(--t))); }
+          .kpi-helper, .container .sync-badge, .section-header p, .big-header-note { font-size: max(14.5px, calc(16 * var(--t))); }
           .kpi-delta { font-size: max(16px, calc(18 * var(--t))); }
-          .stat-note, .roas-note, .roas-label, .cost-sub, .rank-right .v2, .range-tail, .summary-note, .summary-label, .exec-mini-label, .exec-hero-note, .stat-label, .range-chip, .exec-brief-text, .mini-label, .tab-year, .stat-box .s1, .sidebar-title small { font-size: max(13.5px, calc(15 * var(--t))); }
+          .stat-note, .roas-note, .roas-label, .cost-sub, .rank-right .v2, .range-tail, .summary-note, .summary-label, .exec-mini-label, .stat-label, .range-chip, .exec-brief-text, .mini-label, .tab-year, .stat-box .s1, .sidebar-title small, .roas-vs { font-size: max(14.5px, calc(16 * var(--t))); }
           .stat-label { font-size: max(14px, calc(16 * var(--t))); }
+          .cost-sub { font-size: max(13.5px, calc(16 * var(--t))); }
+          .btn-add, .toolbar .tab-btn, .range-bar .tab-btn, .field-box, .field-box select { font-size: max(14px, calc(16 * var(--t))); }
+          .th-sub, .auto-chip, .anomaly-badge { font-size: max(13px, calc(14 * var(--t))); }
           /* 說明小字：不要只剩一兩個字掉到下一行 */
           .stat-note, .roas-note, .summary-note { text-wrap: balance; }
           .roas-box { padding-left: calc(8 * var(--u)); padding-right: calc(8 * var(--u)); }
@@ -7091,6 +7205,7 @@ function Dashboard() {
         @media (min-width: 1100px) and (max-width: 1719px) and (min-height: 1300px) {
           .table-scroll { max-height: calc(1045 * var(--u)); }
           .trend-chart-box { max-height: none !important; contain: size; }
+          .right-stack { max-height: none; }
         }
 
         /* ── 手機（≤600px）── 老闆 2026-09-04 指定：「手機不需要的可以省略、
@@ -7104,7 +7219,6 @@ function Dashboard() {
           .section-header p,
           .big-header-note,
           .selector-label,
-          .toggle-label { display: none; }
           /* desk-only＝桌機才需要的操作（復原/重做/匯出/備份/還原、新增渠道、新增通路、
              搜尋日期）。!important 是必要的：其中兩排的 display:flex 寫在 inline style，
              不加就蓋不掉、規則會靜默失效 */
@@ -7313,7 +7427,7 @@ function Dashboard() {
             <div className="topbar-right">
               <button
                 type="button"
-                className="btn-add desk-only fill-today"
+                className="btn-add desk-only solid"
                 onClick={() => jumpToDay(0)}
                 title="跳到下面表格今天那一列，游標停在第一格"
               >
@@ -7355,12 +7469,6 @@ function Dashboard() {
                     </>
                   )}
                 </svg>
-                <div className="toggle-track">
-                  <div className="toggle-thumb" />
-                </div>
-                <span className="toggle-label">
-                  {theme === "dark" ? "深色" : "淺色"}
-                </span>
               </button>
               <FeedBadge
                 feedAt={feedAt}
@@ -7448,6 +7556,11 @@ function Dashboard() {
               icon={DollarSign}
               muted={ytd === 0}
               variant="primary"
+              foot={
+                ytdLastYear > 0
+                  ? `${ytdCmp < ytdLastYear ? "少" : "多"} ${money(Math.abs(ytdCmp - ytdLastYear))}，去年同期 ${money(ytdLastYear)}`
+                  : ""
+              }
             />
             <KPICard
               title={`${activeMonth} 當月營收`}
@@ -7473,6 +7586,22 @@ function Dashboard() {
               muted={yoyMuted}
               variant="soft"
               pill={monthState}
+              why={monthWhy}
+              bar={
+                currentTarget > 0
+                  ? {
+                      pct: achieveRate,
+                      label: `達成 ${achieveRate.toFixed(0)}%`,
+                      ...(paceInfo.status === "current" && {
+                        due: monthDuePct ?? paceInfo.timePct,
+                        note:
+                          monthDuePct === null
+                            ? `時間過了 ${paceInfo.timePct.toFixed(0)}%`
+                            : `去年這時候 ${monthDuePct.toFixed(0)}%`,
+                      }),
+                    }
+                  : null
+              }
             />
             <KPICard
               title="年度目標達成率"
@@ -7480,7 +7609,7 @@ function Dashboard() {
               value={`${annualRate.toFixed(1)}%`}
               delta={
                 annualDuePct !== null && !yearDone
-                  ? `照去年走勢現在該到 ${annualDuePct.toFixed(1)}%`
+                  ? `去年這時候做到 ${annualDuePct.toFixed(1)}%`
                   : currentRevenue > 0
                   ? `本月達成 ${achieveRate.toFixed(1)}%`
                   : noRevenueText
@@ -7490,6 +7619,7 @@ function Dashboard() {
               muted={targetMuted}
               variant="neutral"
               pill={ytdTarget > 0 ? { text: paceState.text, tone: paceState.pill } : null}
+              bar={annualTarget > 0 ? { pct: annualRate, due: yearDone ? null : annualDuePct } : null}
             />
           </section>
 
@@ -7565,7 +7695,7 @@ function Dashboard() {
                   <div className="stat-soft">
                     <div className="stat-label">
                       <Zap size={14} />
-                      {paceInfo.status === "past" ? "有沒有達標" : "每天還要做"}
+                      {paceInfo.status === "past" ? "有沒有達標" : `${activeMonth} 每天還要做`}
                     </div>
                     <div className="stat-value">
                       {!paceInfo.hasTarget
@@ -7589,35 +7719,11 @@ function Dashboard() {
                         ? paceInfo.needDaily <= 0
                           ? `已經超過月目標，還剩 ${paceInfo.remaining} 天`
                           : `剩 ${paceInfo.remaining} 天${
-                              currentDailyAvg ? `，目前每天 ${money(currentDailyAvg)}` : ""
-                            }\n${monthDuePct === null ? `時間過 ${paceInfo.timePct.toFixed(0)}%` : `照去年該到 ${monthDuePct.toFixed(0)}%`}，達成 ${achieveRate.toFixed(0)}%`
+                              currentDailyAvg ? `，平均 ${money(currentDailyAvg)}` : ""
+                            }`
                         : paceInfo.status === "past"
                         ? `當月達成 ${achieveRate.toFixed(1)}%`
                         : `月目標 ${money(currentTarget)}`}
-                    </div>
-                  </div>
-                  <div className={`stat-soft ${monthState ? `state-${monthState.tone}` : ""}`}>
-                    <div className="stat-label">
-                      <TrendingUp size={14} />
-                      本月狀況
-                    </div>
-                    <div className="stat-value">{monthState ? monthState.text : "—"}</div>
-                    <div className="stat-note">
-                      {currentRevenue === 0
-                        ? noRevenueText
-                        : !monthYoyBase
-                        ? noCompareText(currentChart.lastYear)
-                        : `比去年${yoyWord} ${
-                            yoy >= 0 ? "+" : ""
-                          }${yoy.toFixed(1)}%${
-                            monthState?.tone === "bad" || monthState?.tone === "warn"
-                              ? laggardText()
-                                ? `\n少在${laggardText()}`
-                                : monthState.tone === "bad"
-                                ? "\n比同期目標少一成以上"
-                                : "\n比同期目標少不到一成"
-                              : ""
-                          }`}
                     </div>
                   </div>
                   {monthProjection && currentTarget > 0 ? (
@@ -7626,7 +7732,7 @@ function Dashboard() {
                     <div className="stat-soft">
                       <div className="stat-label">
                         <Target size={14} />
-                        月底預估
+                        {activeMonth} 月底預估
                       </div>
                       <div
                         className="stat-value"
@@ -7663,7 +7769,7 @@ function Dashboard() {
                   <div className="stat-soft">
                     <div className="stat-label">
                       <Target size={14} />
-                      {paceInfo.hasTarget && gapToTarget >= 0 ? "這個月超過目標" : "這個月還差"}
+                      {paceInfo.hasTarget && gapToTarget >= 0 ? `${activeMonth} 超過目標` : `${activeMonth} 還差`}
                     </div>
                     <div
                       className="stat-value"
@@ -7684,34 +7790,58 @@ function Dashboard() {
             <div className="card section-card exec-card">
               <SectionHeader
                 icon={Target}
-                title="目標與摘要"
-                desc="今年做得到目標嗎；下面的摘要可以一鍵複製"
+                title="年度目標與摘要"
+                desc={
+                  annualGap === null
+                    ? yearDone
+                      ? "整年的結果"
+                      : "今年做得到目標嗎"
+                    : annualGap < 0
+                    ? `照目前走勢做不到，大約做到 ${Math.min(99, Math.round((projectedAnnual / annualTarget) * 100))}%`
+                    : `照目前走勢做得到，大約做到 ${Math.round((projectedAnnual / annualTarget) * 100)}%`
+                }
               />
               <div className="exec-summary">
                 <div className="exec-hero">
                   <div className="exec-hero-top">
                     <div>
                       <div className="summary-label">
-                        {ytdTarget > 0 ? `比${paceBase}` : "目前達成"}
+                        {ytdTarget <= 0
+                          ? "目前達成"
+                          : yearDone
+                          ? `比${paceBase}`
+                          : annualGap !== null
+                          ? `全年會比目標${annualGap < 0 ? "少" : "多"}`
+                          : paceDiff === 0
+                          ? "年度進度"
+                          : paceDiff < 0
+                          ? "年度進度落後"
+                          : "年度進度超前"}
                       </div>
-                      <div className="exec-hero-value">
-                        {ytdTarget > 0 ? paceGapText : `${annualRate.toFixed(1)}%`}
+                      <div
+                        className="exec-hero-value"
+                        style={annualGap === null ? undefined : { color: annualGap < 0 ? "var(--red)" : "var(--green)" }}
+                      >
+                        {ytdTarget <= 0
+                          ? `${annualRate.toFixed(1)}%`
+                          : annualGap !== null
+                          ? money(Math.abs(annualGap))
+                          : yearDone || paceDiff === 0
+                          ? paceGapText
+                          : money(Math.abs(paceDiff))}
                       </div>
-                      {ytdLastYear > 0 && (!yearDone || Math.round(ytdLastYear) !== Math.round(annualTarget)) && (
-                        <div className="exec-hero-note">去年同期累計 {money(ytdLastYear)}</div>
-                      )}
                     </div>
                   </div>
                   <div className="exec-hero-grid">
                     <div className="exec-mini-stat">
-                      <div className="exec-mini-label">{yearDone ? "年度目標" : gapToAnnual <= 0 && annualTarget > 0 ? "超過年度目標" : "離年度目標還差"}</div>
+                      <div className="exec-mini-label">{yearDone || annualPair ? "年度目標" : gapToAnnual <= 0 && annualTarget > 0 ? "超過年度目標" : "離年度目標還差"}</div>
                       <div
                         className="exec-mini-value"
                         style={
-                          gapToAnnual <= 0 && !yearDone ? { color: "var(--green)" } : {}
+                          gapToAnnual <= 0 && !yearDone && !annualPair ? { color: "var(--green)" } : {}
                         }
                       >
-                        {yearDone
+                        {yearDone || annualPair
                           ? money(annualTarget)
                           : gapToAnnual <= 0
                           ? money(-gapToAnnual)
@@ -7723,7 +7853,7 @@ function Dashboard() {
                       <div
                         className="exec-mini-value"
                         style={{
-                          color: !projectionReady
+                          color: !projectionReady || annualPair
                             ? undefined
                             : projectedAnnual >= annualTarget && ytd > 0
                               ? "var(--green)"
@@ -7737,11 +7867,19 @@ function Dashboard() {
                     </div>
                   </div>
                 </div>
-                <div className="exec-brief">
+                <div className={`exec-brief${briefOpen ? " open" : ""}`}>
                   <div className="exec-brief-head">
                     <span className="summary-label">
                       戰情摘要 · 貼 LINE 直接用
                     </span>
+                    <button
+                      type="button"
+                      className="btn-add"
+                      onClick={() => setBriefOpen((v) => !v)}
+                      aria-expanded={briefOpen}
+                    >
+                      {briefOpen ? "收起" : "看內容"}
+                    </button>
                     <button
                       type="button"
                       className="btn-add"
@@ -7752,7 +7890,7 @@ function Dashboard() {
                       {briefCopied ? "已複製 ✓" : "複製"}
                     </button>
                   </div>
-                  <div className="exec-brief-text">{execBrief}</div>
+                  {briefOpen && <div className="exec-brief-text">{execBrief}</div>}
                 </div>
                 <div className="exec-side">
                   <div className="summary-box">
@@ -7784,7 +7922,7 @@ function Dashboard() {
                       </span>
                     </div>
                     <div className="summary-note">
-                      目標 ＝ 去年全年 ×（1 ＋ 成長率）{prevYearOpen ? "。前一年度還沒過完，目標還會變" : ""}
+                      目標＝去年全年 ×（1＋成長率）{prevYearOpen ? "。前一年度還沒過完，目標還會變" : ""}
                     </div>
                   </div>
                   <div className="summary-box light">
@@ -7807,9 +7945,13 @@ function Dashboard() {
                     <div className="summary-note">
                       {remainingCapacity > 0
                         ? lastFiscalMonth
-                          ? `剩 ${runningRemainDays} 天`
-                          : `剩 ${remainShort}${
-                              avgMonthly > 0 ? `\n目前每月 ${money(avgMonthly)}` : ""
+                          ? `${annualPair ? `還差 ${money(gapToAnnual)}\n` : ""}剩 ${runningRemainDays} 天`
+                          : `${annualPair ? `還差 ${money(gapToAnnual)}\n` : ""}剩 ${remainShort}${
+                              restNeedPct !== null
+                                ? `\n要比去年同一段${restNeedPct >= 0 ? "多" : "少"}做 ${Math.abs(restNeedPct).toFixed(0)}%`
+                                : avgMonthly > 0
+                                ? `\n目前每月 ${money(avgMonthly)}`
+                                : ""
                             }`
                         : runningMonthTab
                         ? "年度最後一天，看左邊的「每天還要做」"
@@ -7817,7 +7959,7 @@ function Dashboard() {
                         ? "12 個月都有數字了"
                         : "最後幾天的數字還沒進來"}
                     </div>
-                    {annualTarget > 0 && ytd > 0 && (
+                    {annualTarget > 0 && ytd > 0 && annualGap === null && (
                       <div className="summary-note" style={{ marginTop: 2 }}>
                         {!projectionReady
                           ? `滿 ${MONTH_PROJECTION_MIN_DAYS} 天後才會預估全年`
@@ -7958,17 +8100,17 @@ function Dashboard() {
               <SectionHeader
                 icon={Megaphone}
                 title="行銷成本"
-                desc={`ROAS＝花 1 元廣告做到幾元營收${ratioUpTo ? `，都${ratioUpTo}` : ""}`}
+                desc={
+                  adStory || `ROAS＝花 1 元廣告做到幾元營收${ratioUpTo ? `，都${ratioUpTo}` : ""}`
+                }
                 right={
-                  <div
-                    style={{
-                      fontFamily: "'Noto Sans TC', sans-serif",
-                      fontSize: "max(12px, calc(28 * var(--t)))",
-                      fontWeight: 700,
-                      color: "var(--gold)",
-                    }}
-                  >
-                    {money(roasStats.totalSpend)}
+                  <div className="cost-total">
+                    <strong>{money(roasStats.totalSpend)}</strong>
+                    {adYoy.total !== null && (
+                      <span title="跟去年比，用平均一天花多少廣告費來比">
+                        {adStory ? monthUpTo : `每天平均比去年${activeMonth} ${adYoyText(adYoy.total)}`}
+                      </span>
+                    )}
                   </div>
                 }
               />
@@ -7976,7 +8118,9 @@ function Dashboard() {
                 <div className="roas-box">
                   <div className="roas-label">整體 ROAS</div>
                   <div className="roas-value">{roasFmt(roasStats.mer)}</div>
-                  <div className="roas-note">{"總營收（含 POS）\n÷ 總廣告費"}</div>
+                  <div className="roas-note">
+                    {adStory ? "花 1 元廣告做到\n幾元營收（含 POS）" : "總營收（含 POS）\n÷ 總廣告費"}
+                  </div>
                 </div>
                 <div className="roas-box">
                   <div className="roas-label">網店 ROAS</div>
@@ -7993,11 +8137,12 @@ function Dashboard() {
                   </div>
                   <div
                     className="roas-note"
-                    title={`基準 ${ROAS_BENCHMARKS.web}x＝Google 廣告帳戶過去的平均水準`}
+                    title={`網店營收 ÷（Google＋Meta 廣告費）；平常 ${ROAS_BENCHMARKS.web}x＝Google 廣告帳戶過去的平均水準`}
                     aria-label={`網店 ROAS 基準 ${ROAS_BENCHMARKS.web} 倍，Google 廣告帳戶過去的平均水準`}
                   >
-                    {`÷ Google＋Meta\n平常 ${ROAS_BENCHMARKS.web}x`}
+                    平常 {ROAS_BENCHMARKS.web}x
                   </div>
+                  {roasVsLastYear("web")}
                 </div>
                 <div className="roas-box">
                   <div className="roas-label">蝦皮 ROAS</div>
@@ -8014,11 +8159,12 @@ function Dashboard() {
                   </div>
                   <div
                     className="roas-note"
-                    title={`基準 ${ROAS_BENCHMARKS.shopee}x＝我們自己 2026 年 4–8 月的平常水準（各月 4.0／11.1／13.2／11.1／17.5，取中間值）；綠色＝比平常好`}
+                    title={`蝦皮營收 ÷ 蝦皮廣告費；平常 ${ROAS_BENCHMARKS.shopee}x＝我們自己 2026 年 4–8 月的平常水準（各月 4.0／11.1／13.2／11.1／17.5，取中間值）；綠色＝比平常好`}
                     aria-label={`蝦皮 ROAS 基準 ${ROAS_BENCHMARKS.shopee} 倍，我們自己 2026 年 4 到 8 月的中間值`}
                   >
-                    {`÷ 蝦皮廣告費\n平常 ${ROAS_BENCHMARKS.shopee}x`}
+                    平常 {ROAS_BENCHMARKS.shopee}x
                   </div>
+                  {roasVsLastYear("shopee")}
                 </div>
                 <div className="roas-box">
                   <div className="roas-label">廣告佔營收</div>
@@ -8034,7 +8180,7 @@ function Dashboard() {
                       : roasStats.adPct.toFixed(1) + "%"}
                   </div>
                   <div className="roas-note">
-                    平常 {AD_PCT_NORM}% 以內
+                    {`平常 ${AD_PCT_NORM}% 以內${adYoy.share === null ? "" : `\n去年${activeMonth} ${adYoy.share.toFixed(1)}%`}`}
                   </div>
                 </div>
                 {roasStats.unattributed > 0 && (
@@ -8053,23 +8199,24 @@ function Dashboard() {
                 )}
               </div>
               <div className="cost-list">
-                {adSpendEntries.map(([key, value], idx) => {
+                {adSpendEntries.map(([key, value]) => {
                   const numeric = n(value);
-                  const barColor = colorOf(key, idx, theme);
                   return (
                       <div key={key} className="cost-item">
                         <div className="cost-head">
                           <div>
                             <div className="cost-title">
                               {labelOf(key)}
-                              {AUTO_AD_KEYS.includes(key) && (
-                                <span
-                                  className="auto-chip"
-                                  title="每天早上 07:30 自動更新，從 1 號累計到昨天"
-                                >
-                                  自動
-                                </span>
-                              )}
+                              <span
+                                className="auto-chip"
+                                title={
+                                  AUTO_AD_KEYS.includes(key)
+                                    ? "每天早上 07:30 自動更新，從 1 號累計到昨天"
+                                    : "自己打的，在下面「填廣告費」改"
+                                }
+                              >
+                                {AUTO_AD_KEYS.includes(key) ? "自動" : "手填"}
+                              </span>
                             </div>
                             <div className="cost-sub">
                               {(() => {
@@ -8112,12 +8259,9 @@ function Dashboard() {
                         <div className="progress">
                           <div
                             style={{
-                              width:
-                                Math.max(
-                                  (numeric / maxAdSpend) * 100,
-                                  numeric > 0 ? 4 : 0
-                                ) + "%",
-                              background: barColor,
+                              // 照實際比例畫，只留看得到的最小寬度；全部同一色，紅綠只留給好壞
+                              width: `${(numeric / maxAdSpend) * 100}%`,
+                              minWidth: numeric > 0 ? 3 : 0,
                             }}
                           />
                         </div>
@@ -8137,7 +8281,7 @@ function Dashboard() {
                   <h2>每日營收與支出管理</h2>
                 </div>
                 <div className="big-header-note">
-                  Tab 往右、Enter 往下、Ctrl+Z 復原、Ctrl+Y 重做；可以從 Excel 整塊貼上
+                  灰底自動抓、白底自己打；空白＝那天沒賣，不用打 0
                 </div>
               </div>
               <div className="big-header-right">
@@ -8171,7 +8315,7 @@ function Dashboard() {
                     title="匯出當月每日表格（Excel 可直接開啟）"
                   >
                     <Download size={13} />
-                    CSV
+                    匯出表格
                   </button>
                   <button
                     type="button"
@@ -8218,26 +8362,21 @@ function Dashboard() {
                   <div className="sidebar-head">
                     <div className="sidebar-title">
                       <Megaphone size={14} color="var(--gold-dim)" />
-                      廣告投放
+                      填廣告費
+                      <small>{monthUpTo}</small>
                     </div>
-                    <span className="small-chip">
-                      {money(roasStats.totalSpend)}
-                    </span>
                   </div>
+                  {adSpendEntries.some(([key]) => AUTO_AD_KEYS.includes(key)) && (
+                    <div className="spend-auto">
+                      {ratioUpTo ? "打 1 號到昨天的總額" : "打整個月的總額"}；自動抓：{adSpendEntries.filter(([key]) => AUTO_AD_KEYS.includes(key)).map(([key]) => labelOf(key)).join("、")}
+                    </div>
+                  )}
                   <div className="spend-grid">
-                    {adSpendEntries.map(([key, value]) => (
+                    {adSpendEntries.filter(([key]) => !AUTO_AD_KEYS.includes(key)).map(([key, value]) => (
                       <div key={key} className="mini-card">
                         <div className="mini-label">
                           {labelOf(key)}
-                          {AUTO_AD_KEYS.includes(key) && (
-                            <span
-                              className="auto-chip"
-                              title="每天早上 07:30 自動更新，從 1 號累計到昨天"
-                            >
-                              自動
-                            </span>
-                          )}
-                          {manage === "ads" && !AUTO_AD_KEYS.includes(key) && (
+                          {manage === "ads" && (
                             <button
                               type="button"
                               className="icon-btn ghost"
@@ -8253,7 +8392,7 @@ function Dashboard() {
                           <input
                             type="text"
                             inputMode="numeric"
-                            className={`input${AUTO_AD_KEYS.includes(key) ? " auto" : ""}`}
+                            className="input"
                             data-undo="1"
                             style={{ flex: 1, textAlign: "right" }}
                             value={displayCell(value, `ads-${key}`)}
@@ -8297,7 +8436,7 @@ function Dashboard() {
                     <div className="sidebar-title">
                       <Wallet size={14} color="var(--gold-dim)" />
                       訂單管理
-                      {ratioUpTo && <small>{ratioUpTo}</small>}
+                      <small>{monthUpTo}</small>
                     </div>
                     <span className="chip">
                       {ordersUnknown ? "未填" : `${totalOrdersAllChannels} 單`}
@@ -8518,7 +8657,6 @@ function Dashboard() {
                         onClick={() => loadMonth(m)}
                       >
                         {m}
-                        {monthsWithData.has(m) && <span className="tab-dot" />}
                       </button>
                       </React.Fragment>
                     ))}
@@ -8592,8 +8730,10 @@ function Dashboard() {
                         type="button"
                         className={`tab-btn ${isActive ? "active" : ""}`}
                         onClick={() => {
-                          setRangeStart(p.s);
-                          setRangeEnd(p.e);
+                          // 選「1-今天」＝跟著日期走，明天自動變成 1-25
+                          setRangePicked(p.s !== 1 || p.e !== _today.getDate() || !_isRunningMonth(activeMonth));
+                          setRangeStart(1);
+                          setRangeEnd(p.e === _today.getDate() && _isRunningMonth(activeMonth) ? 31 : p.e);
                         }}
                       >
                         {p.label}
@@ -8607,8 +8747,10 @@ function Dashboard() {
                       aria-label="區間起日"
                       onChange={(e) => {
                         const v = Number(e.target.value);
+                        setRangePicked(true);
                         setRangeStart(v);
                         if (v > effRangeEnd) setRangeEnd(v);
+                        else if (autoRange) setRangeEnd(effRangeEnd);
                       }}
                     >
                       {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(
@@ -8625,6 +8767,7 @@ function Dashboard() {
                       aria-label="區間迄日"
                       onChange={(e) => {
                         const v = Number(e.target.value);
+                        setRangePicked(true);
                         setRangeEnd(v);
                         if (v < effRangeStart) setRangeStart(v);
                       }}
@@ -8758,7 +8901,6 @@ function Dashboard() {
                             <th
                               key={ch.key}
                               scope="col"
-                              style={{ color: textColorOf(ch.key, 0, theme) }}
                             >
                               {ch.label}
                               {(ch.key === "web" || ch.key === "pos") && (
@@ -8777,10 +8919,16 @@ function Dashboard() {
                                   自動
                                 </span>
                               )}
+                              <small className="th-sub">{lastFilledDay[ch.key] ? `到 ${lastFilledDay[ch.key]}日` : ""}</small>
                             </th>
                           ))}
                           {monthData.dynamicChannels.map((key) => (
-                            <th key={key} scope="col">{labelOf(key)}</th>
+                            <th key={key} scope="col">
+                              {labelOf(key)}
+                              <small className="th-sub">
+                                {lastFilledDay[key] ? `上次賣 ${lastFilledDay[key]}日` : "本月沒有"}
+                              </small>
+                            </th>
                           ))}
                           <th scope="col" className="th-subtotal" style={{ color: "var(--gold)" }}>小計</th>
                         </tr>
@@ -8803,9 +8951,9 @@ function Dashboard() {
                           const flag = anomalyFlags[row.day];
                           const flagLabel =
                             flag === "spike"
-                              ? "▲ 異常高"
+                              ? anomalyTexts[row.day]
                               : flag === "low"
-                              ? "▼ 異常低"
+                              ? anomalyTexts[row.day]
                               : flag === "zero"
                               ? "○ 無營收"
                               : null;
@@ -8836,12 +8984,18 @@ function Dashboard() {
                                   {holiday ? "·假" : ""}
                                 </span>
                                 {isToday && (
-                                  <span className="anomaly-badge today">
-                                    今天
+                                  <span
+                                    className="anomaly-badge today"
+                                    title="今天的 POS、網店、蝦皮先自己打，明天早上換成正式數字"
+                                  >
+                                    今天自己打
                                   </span>
                                 )}
                                 {flagLabel && (
-                                  <span className={`anomaly-badge ${flag}`}>
+                                  <span
+                                    className={`anomaly-badge ${flag}`}
+                                    title={flag === "zero" ? undefined : "跟這個月平日（或假日）平均一天的營收比"}
+                                  >
                                     {flagLabel}
                                   </span>
                                 )}
@@ -8921,7 +9075,7 @@ function Dashboard() {
                               <div className="tfoot-title">
                                 {isFullRange
                                   ? "月總計"
-                                  : `區間總計 ${effRangeStart}–${effRangeEnd}日`}
+                                  : `${effRangeStart}–${effRangeEnd}日總計`}
                               </div>
                             </div>
                           </td>
@@ -8958,7 +9112,11 @@ function Dashboard() {
                 </div>
 
                 <div className="footer-note">
-                  <Cloud size={13} color="var(--text-dim)" />
+                  <SyncBadge
+                    syncState={syncState}
+                    lastSyncedAt={lastSyncedAt}
+                    onRetry={retrySync}
+                  />
                   <span>
                     {/* 雲端資料還沒讀到之前是鎖住不能改的（blockIfNotHydrated），不能說「存在這台電腦」 */}
                     {!hydrated
@@ -8967,18 +9125,12 @@ function Dashboard() {
                         : "正在讀雲端資料，讀完才能改"
                       : syncState === "error"
                       ? "現在存不到雲端，先存在這台電腦"
-                      : `打完會自動存到雲端，這台電腦也留一份${runningMonthTab === activeMonth ? "。今天的 POS、網店、蝦皮先自己打，明天早上會換成正式數字" : ""}`}
+                      : "打完自動存"}
                   </span>
-                  {syncState === "error" && (
-                    <button
-                      type="button"
-                      className="btn-add"
-                      style={{ marginLeft: "calc(8 * var(--u))" }}
-                      onClick={retrySync}
-                    >
-                      重試同步
-                    </button>
+                  {runningMonthTab === activeMonth && (
+                    <span>今天的 POS、網店、蝦皮先自己打，明天早上換成正式數字</span>
                   )}
+                  <span>Tab 往右、Enter 往下、Ctrl+Z 復原，可以從 Excel 整塊貼上</span>
                 </div>
               </div>
             </div>
