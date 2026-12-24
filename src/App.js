@@ -1821,21 +1821,22 @@ function useIsPhone() {
 
 // 較窄的電腦視窗（1100–1719px）：跟樣式表裡縮 --u／--t 的那一段同一個範圍，改一邊要改兩邊
 const DENSE_QUERY = "(min-width: 1100px) and (max-width: 1719px)";
-function useIsDense() {
+const DESK_QUERY = "(min-width: 1100px)"; // 主螢幕＋直立螢幕：圓環圖跟著格子放大，平板照舊固定大小
+function useIsDense(query = DENSE_QUERY) {
   const [is, setIs] = useState(() => {
     try {
-      return window.matchMedia(DENSE_QUERY).matches;
+      return window.matchMedia(query).matches;
     } catch {
       return false;
     }
   });
   useEffect(() => {
-    const m = window.matchMedia(DENSE_QUERY);
+    const m = window.matchMedia(query);
     const on = () => setIs(m.matches);
     on();
     m.addEventListener("change", on);
     return () => m.removeEventListener("change", on);
-  }, []);
+  }, [query]);
   return is;
 }
 
@@ -2466,6 +2467,7 @@ function Dashboard() {
   // 手機版專用的畫面狀態（哪一天點開、哪幾塊展開），不存檔
   const isPhone = useIsPhone();
   const isDense = useIsDense();
+  const isDesk = useIsDense(DESK_QUERY);
   const [phoneDay, setPhoneDay] = useState(null);
   const phoneJumpRef = useRef(null);
   const [phoneAllDays, setPhoneAllDays] = useState(false);
@@ -3625,7 +3627,7 @@ function Dashboard() {
       .join("、");
   };
 
-  // 直立螢幕：圓環佔左邊幾列。四個通路以內整排；再多的話，剩下的要能兩個一排、圓環又不能太矮
+  // 電腦版：圓環佔左邊幾列。四個通路以內整排；再多的話，剩下的要能兩個一排、圓環又不能太矮
   const donutRows = (() => {
     const k = donutData.length;
     if (k <= 4) return Math.max(k, 1);
@@ -6385,6 +6387,18 @@ function Dashboard() {
         .rank-yoy b { font-weight: 700; }
         .rank-yoy .up { color: var(--green); }
         .rank-yoy .down { color: var(--red); }
+        /* 電腦版（1100px 以上，程式判斷 isDesk 才加 desk／has-data）。最矮高度＝換月份時下面的表格不要上下跑 */
+        .section-card > .pie-layout.desk { min-height: max(401px, calc(502 * var(--u))); }
+        /* 圓環圖放大放左上，前幾名在右邊、剩下的兩個一排接在下面（2026-12-24 老闆點頭，直立螢幕先做、主螢幕接著照做；
+           原本圓環小小一顆，上下各空一大塊，通路多的月份這一排還會變高） */
+        .pie-layout.has-data { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: calc(8 * var(--u)); }
+        .has-data > .rank-list { display: contents; }
+        .has-data > .pie-wrap { grid-column: 1; grid-row: 1 / span var(--donut-rows); width: 100%; height: 100%; align-self: stretch; contain: size; }
+        .has-data .pie-center .big { font-size: max(16px, calc(26 * var(--u))); }
+        .has-data .rank-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: calc(4 * var(--u)) calc(8 * var(--u)); height: 100%; min-height: 0; align-self: center; padding: 3px calc(14 * var(--u)); }
+        .has-data .rank-right { display: contents; }
+        .has-data .rank-right .v2 { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 6px; }
+        .has-data .rank-yoy { margin-left: 0; }
 
         /* ── ROAS Strip ── */
         .roas-strip {
@@ -7203,16 +7217,6 @@ function Dashboard() {
           .stat-note, .roas-note, .summary-note { text-wrap: balance; }
           .roas-box { padding-left: calc(8 * var(--u)); padding-right: calc(8 * var(--u)); }
           /* 換月份時下面的表格不要上下跑：六個通路以下補到同高，七個以上列距收緊 */
-          .section-card > .pie-layout { min-height: max(401px, calc(502 * var(--u))); }
-          /* 圓環圖放大放左上，前幾名在右邊、剩下的兩個一排接在下面（2026-12-24 老闆點頭；原本圓環小小一顆，上下各空一大塊） */
-          .pie-layout.has-data { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: calc(8 * var(--u)); }
-          .has-data > .rank-list { display: contents; }
-          .has-data > .pie-wrap { grid-column: 1; grid-row: 1 / span var(--donut-rows); width: 100%; height: 100%; align-self: stretch; contain: size; }
-          .has-data .pie-center .big { font-size: max(16px, calc(26 * var(--u))); }
-          .has-data .rank-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: center; gap: calc(4 * var(--u)) calc(8 * var(--u)); height: 100%; min-height: 0; align-self: center; padding: 3px calc(14 * var(--u)); }
-          .has-data .rank-right { display: contents; }
-          .has-data .rank-right .v2 { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 6px; }
-          .has-data .rank-yoy { margin-left: 0; }
           .summary-box { padding-left: calc(12 * var(--u)); padding-right: calc(12 * var(--u)); }
           /* 存不進雲端時的「重試」要好按 */
           .container .sync-badge .sync-retry { min-height: 30px; padding-left: 10px; padding-right: 10px; }
@@ -8011,7 +8015,7 @@ function Dashboard() {
                       }`
                 }
               />
-              <div className={`pie-layout${donutData.length ? " has-data" : ""}`} style={{ "--donut-rows": donutRows }}>
+              <div className={`pie-layout${isDesk ? " desk" : ""}${isDesk && donutData.length ? " has-data" : ""}`} style={{ "--donut-rows": donutRows }}>
                 <div className="pie-wrap">
                   {deferredDonutData.length === 0 ? (
                     <div className="pie-empty">
@@ -8026,8 +8030,8 @@ function Dashboard() {
                         data={deferredDonutData}
                         dataKey="value"
                         nameKey="name"
-                        innerRadius={isDense ? "68%" : 78}
-                        outerRadius={isDense ? "95%" : 110}
+                        innerRadius={isDense ? "68%" : isDesk ? "73%" : 78}
+                        outerRadius={isDense ? "95%" : isDesk ? "90%" : 110}
                         paddingAngle={2}
                         stroke={tc.bgDeep}
                         strokeWidth={isDense ? 1.5 : 3}
