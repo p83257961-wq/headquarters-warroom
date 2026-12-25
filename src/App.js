@@ -1899,6 +1899,9 @@ const PHONE_CSS = `
   .ph-goal b { font-size: 18px; }
   .ph-goal span { font-size: 16px; color: var(--text-secondary); }
   /* 文字前面的小紅線＝下面橫條上那條紅線的說明 */
+  .ph-goal span.pair::before { display: none; }
+  .ph-goal span em { font-style: normal; }
+  .ph-goal span em::after { content: ""; display: inline-block; width: 3px; height: 14px; margin: 0 6px 0 12px; border-radius: 2px; background: var(--red); vertical-align: -2px; }
   .ph-goal span::before { content: ""; display: inline-block; width: 3px; height: 14px; margin-right: 6px; border-radius: 2px; background: var(--red); vertical-align: -2px; }
   .ph-bar { position: relative; height: 12px; margin-top: 6px; border-radius: 99px; background: var(--bg-elevated); }
   .ph-bar i { display: block; height: 100%; border-radius: 99px; background: var(--gold); }
@@ -1940,6 +1943,7 @@ const PHONE_CSS = `
   .ph-form { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 10px; padding-bottom: 14px; }
   .ph-day .ph-form { grid-template-columns: repeat(6, minmax(0,1fr)); }
   .ph-day .ph-form label { grid-column: span 3; }
+  .ph-blank { grid-column: 1 / -1; font-size: 16px; line-height: 1.4; color: var(--text-secondary); }
   .ph-day .ph-form label.auto { grid-column: span 2; }
   .ph-day .ph-form label.auto.first { grid-column: 1 / span 2; }
   .ph-form label span { display: block; margin-bottom: 4px; font-size: 16px; font-weight: 700; }
@@ -1965,12 +1969,15 @@ const PHONE_CSS = `
   .ph-fold-btn b { display: block; font-size: 18px; font-weight: 800; }
   .ph-fold-btn small { display: block; font-size: 16px; color: var(--text-secondary); line-height: 1.45; }
   .ph-fold-body { padding: 0 16px 16px; }
+  .ph-story { font-size: 16px; line-height: 1.45; font-weight: 600; color: var(--text-primary); }
+  .ph-story span { display: inline-block; }
   .ph-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 0; border-bottom: 1px solid var(--border); }
   .ph-line small { display: block; font-size: 15px; color: var(--text-secondary); line-height: 1.4; }
   .ph-line b { flex: 0 0 auto; font-size: 18px; font-weight: 700; }
   .ph-rate span { flex: 1; }
   .ph-rate input { width: 96px; }
-  .ph-chart { height: 270px; margin: 14px 0 0; }
+  .ph-chart { height: 270px; margin: 14px -12px 0 -8px; }
+  .ph-chart .recharts-surface { overflow: visible; }
   .ph-range { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .ph-range > * { flex: 1; }
   .ph-range > span { flex: 0 0 auto; }
@@ -1982,7 +1989,9 @@ const PHONE_CSS = `
   .ph-order.head { font-size: 15px; color: var(--text-secondary); }
   .ph-order.head span { font-size: 15px; font-weight: 500; }
   .ph-order.head span:not(:first-child) { text-align: right; }
-  .ph-brief { padding: 14px; border-radius: 14px; background: var(--bg-elevated); font-size: 16px; line-height: 1.65; white-space: pre-line; overflow-wrap: anywhere; }
+  .ph-brief { padding: 10px 14px; border-radius: 14px; background: var(--bg-elevated); font-size: 16px; line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
+  .ph-brief span { display: block; }
+  .ph-brief span + span { margin-top: 8px; }
   .ph-form .ph-warn { grid-column: 1 / -1; margin-top: 0; }
   .ph-err { position: fixed; z-index: 50; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); display: flex; align-items: center; justify-content: space-between; gap: 10px; max-width: 576px; margin: 0 auto; padding: 10px 10px 10px 16px; border-radius: 16px; background: var(--red); color: var(--bg-surface); font-size: 16px; font-weight: 700; box-shadow: 0 6px 24px rgba(0,0,0,.25); }
   .ph-err .ph-btn { flex: 0 0 auto; border-color: transparent; }
@@ -2004,7 +2013,8 @@ const PHONE_CSS = `
   .ph-form-nav .ph-btn { padding: 8px 4px; }
   .ph-btn:disabled { opacity: .4; cursor: default; }
   .ph-note.ph-w { font-size: clamp(14.5px, 4.1vw, 16px); }
-  @media (max-width: 350px) { .ph-w { display: none; } .ph h1 { font-size: 20px; } }
+  @media (max-width: 350px) { .ph-w { display: none; } .ph h1 { font-size: 20px; } .ph-brief { line-height: 1.4; } }
+  @media (max-width: 389px) { .ph .ph-chart { max-height: 230px !important; margin-top: 10px; } .ph-chart ~ .ph-note { text-wrap: pretty; } }
   /* 小螢幕（320–350px）：四格排一列，左右鈕與內距收一點，年份才不會被箭頭蓋住 */
   @media (max-width: 350px) {
     .ph-month { grid-template-columns: 44px minmax(0,1.45fr) minmax(0,1fr) 44px; gap: 6px; }
@@ -2247,6 +2257,7 @@ function KPICard({
               <i style={{ width: `${Math.max(0, Math.min(bar.pct, 100))}%` }} />
               {bar.due != null && <u style={{ left: `${Math.min(bar.due, 100)}%` }} />}
             </div>
+            {bar.pre && <em>{bar.pre}</em>}
             {bar.note && <span>{bar.note}</span>}
           </>
         )}
@@ -2273,6 +2284,8 @@ function TooltipCard({
   const isRunning = label === runningMonth;
   const cmp = compare?.[label] || null;
   const lastYear = cmp ? cmp.lastYear : lastYearFull;
+  // 今天已經打了數字時，今年這段比上面的金額少今天那一筆，要另外寫一行
+  const cmpActual = cmp ? cmp.actual : actual;
   const yoy = cmp
     ? cmp.yoy
     : // 未來月份（本年實績還是 0）或沒有去年基期：顯示「—」，不印紅字 -100%
@@ -2298,6 +2311,12 @@ function TooltipCard({
           <span className="tooltip-label">今年</span>
           <strong className="tooltip-val mono">{num(actual)}</strong>
         </div>
+        {cmpActual !== actual && (
+          <div className="tooltip-row">
+            <span className="tooltip-label sec">今年（{cmp.label}）</span>
+            <span className="tooltip-val mono sec">{num(cmpActual)}</span>
+          </div>
+        )}
         <div className="tooltip-row">
           <span className="tooltip-label-dot last" />
           <span className="tooltip-label sec">
@@ -2318,7 +2337,7 @@ function TooltipCard({
         <div className="tooltip-yoy-box">
           <span>
             {isRunning || cmp ? "比去年同期" : "比去年"}
-            {yoy != null && <b>{`${actual < lastYear ? "少" : "多"} ${num(Math.abs(actual - lastYear))}`}</b>}
+            {yoy != null && <b>{`${cmpActual < lastYear ? "少" : "多"} ${num(Math.abs(cmpActual - lastYear))}`}</b>}
           </span>
           <strong className={yoy == null ? "" : yoyPositive ? "yoy-pos" : "yoy-neg"}>
             {yoy == null ? "—" : `${yoyPositive ? "+" : ""}${yoy.toFixed(1)}%`}
@@ -3677,11 +3696,11 @@ function Dashboard() {
     const prev = allYears[prevYearKey]?.[activeMonth];
     if (!prev || !monthHasData(prev)) return undefined;
     // 月初頭幾天各通路一天多一單就差好幾倍，跟月底預估同一個門檻：滿 5 天才比
-    if (viewPeriod.running && viewPeriod.daysOf(key).length < MONTH_PROJECTION_MIN_DAYS)
+    if (viewCmp.running && viewCmp.daysOf(key).length < MONTH_PROJECTION_MIN_DAYS)
       return undefined;
-    const ly = lastYearSame(activeMonth, viewPeriod, key);
+    const ly = lastYearSame(activeMonth, viewCmp, key);
     // 取整數才回傳：畫面寫 0% 就不會是紅字，也不會印出「-0%」
-    if (ly > 0) return Math.round(((value - viewPeriod.partial(key) - ly) / ly) * 100) || 0;
+    if (ly > 0) return Math.round(((value - viewCmp.partial(key) - ly) / ly) * 100) || 0;
     return sumMonthRange(prev, 1, getDaysInMonth(prevYearKey, activeMonth), key) > 0
       ? "later"
       : null;
@@ -3693,8 +3712,8 @@ function Dashboard() {
       .map((k) => {
         const pct = channelYoY(k, totals[k] || 0);
         if (typeof pct !== "number" || pct >= 0) return null;
-        const ly = lastYearSame(activeMonth, viewPeriod, k);
-        return { k, pct, short: ly - ((totals[k] || 0) - viewPeriod.partial(k)) };
+        const ly = lastYearSame(activeMonth, viewCmp, k);
+        return { k, pct, short: ly - ((totals[k] || 0) - viewCmp.partial(k)) };
       })
       .filter(Boolean)
       .sort((a, b) => b.short - a.short);
@@ -3820,7 +3839,7 @@ function Dashboard() {
   // 就算今天已經手打了數字，中間缺的那幾天一樣要扣掉。
   // 哪一支沒來就只扣那一支管的通路：只有蝦皮沒來時，那天的網店／POS 照算——
   // 整天丟掉的話，剛好碰到大單的日子，同期比會差十幾個百分點（2026-12-22 用 484 天回放過）
-  // lastDay：只看到那一天為止（「到昨天平均」用，今天還沒過完不能當一整天）
+  // lastDay：只看到那一天為止（跟去年比、月底預估、平均用，今天還沒過完不能當一整天）
   const periodOf = (monthTab, lastDay) => {
     const running = monthTab === runningMonthTab;
     const dim = getDaysInMonth(activeYear, monthTab);
@@ -3844,6 +3863,8 @@ function Dashboard() {
         ? gaps.web
         : gaps.web.filter((d) => gaps.shopee.includes(d));
     const missing = [...new Set([...gaps.web, ...gaps.shopee])].sort((a, b) => a - b);
+    // 今天已經打了數字、但這裡只看到昨天：今天那格跟「還沒進來」一樣要扣掉
+    const cutToday = running && end < _today.getDate() ? [_today.getDate()] : [];
     const skipOf = (key) =>
       key === "web" || key === "pos" ? gaps.web : key === "shopee" ? gaps.shopee : both;
     const daysOf = (key) => {
@@ -3865,8 +3886,8 @@ function Dashboard() {
       // 只有一支沒來：寫得出是哪個通路；兩支缺的日子不一樣就不點名
       uneven: missing.length > both.length,
       gapName: !gaps.web.length ? "蝦皮" : !gaps.shopee.length ? "網店/POS" : "",
-      // 兩支都沒來的那幾天，已經有的零星數字（例如手打的 MOMO）：比較時不算
-      partial: (key) => both.reduce((t, d) => t + sumMonthRange(state, d, d, key), 0),
+      // 兩支都沒來的那幾天，已經有的零星數字（例如手打的 MOMO）、還沒過完的今天：比較時不算
+      partial: (key) => [...both, ...cutToday].reduce((t, d) => t + sumMonthRange(state, d, d, key), 0),
     };
   };
   const sumPeriod = (state, p, key, maxDay = 31) => {
@@ -3898,12 +3919,17 @@ function Dashboard() {
     const full = key ? 0 : chartData.find((i) => i.month === monthTab)?.lastYear || 0;
     return Math.round((full * p.days.length) / p.dim);
   };
-  const runningPeriod = runningMonthTab ? periodOf(runningMonthTab) : null;
+  // 拿來跟去年比、推月底的日子：沒過完的月份只算到昨天。今天才打到一半，拿去比去年一整天，
+  // 12/24 傍晚會從 -12.7% 變成 -15.1%（2026-12-25 老闆點頭改）。大數字照舊含今天
+  const cmpPeriodOf = (monthTab) =>
+    monthTab === runningMonthTab ? periodOf(monthTab, _today.getDate() - 1) : periodOf(monthTab);
+  const runningPeriod = runningMonthTab ? cmpPeriodOf(runningMonthTab) : null;
   // 有數字的天數（配速的「目前每天」、滿 5 天門檻、累計幾天都用它）
   const runningElapsed = runningPeriod ? runningPeriod.days.length : 0;
   // 「滿 5 天才預估」看網店／POS 有幾天數字，只有蝦皮的日子不能拿來推整個月
   const runningCoreDays = runningPeriod ? runningPeriod.coreDays : 0;
   const viewPeriod = periodOf(activeMonth);
+  const viewCmp = cmpPeriodOf(activeMonth);
   const viewMissing = viewPeriod.missing;
   const viewMissingKey = viewMissing.join(",");
   const viewLastDay = viewPeriod.days[viewPeriod.days.length - 1] || 0;
@@ -3961,9 +3987,9 @@ function Dashboard() {
   const effectiveMonthsUsed =
     completedMonthsCount + (runningHasActual ? runningFrac : 0);
 
-  // 去年同期（精確口徑）：整月都齊的月份比整月，其他月份只比「數字有進來的那幾天」
+  // 去年同期（精確口徑）：整月都齊的月份比整月，其他月份只比「數字有進來、而且過完的那幾天」
   const periods = Object.fromEntries(
-    monthsWithActual.map((i) => [i.month, periodOf(i.month)])
+    monthsWithActual.map((i) => [i.month, cmpPeriodOf(i.month)])
   );
   const lastYearSamePeriodOfRunning = () =>
     runningPeriod ? lastYearSame(runningMonthTab, runningPeriod) : 0;
@@ -3977,7 +4003,7 @@ function Dashboard() {
     0
   );
   const ytdYoY = ytdLastYear ? round1(((ytdCmp - ytdLastYear) / ytdLastYear) * 100) : 0;
-  const revenueCmp = currentRevenue - viewPeriod.partial();
+  const revenueCmp = currentRevenue - viewCmp.partial();
 
   // 本月預估落點（進行中月份）：本月至昨日實績 ÷ 去年同日區間佔全月比重（季節加權），
   // 去年無日資料時退回線性推算——月底「需日均」達不到時，老闆真正要的是這個數字。
@@ -3988,7 +4014,7 @@ function Dashboard() {
     const row = chartData.find((i) => i.month === runningMonthTab);
     if (runningCoreDays < MONTH_PROJECTION_MIN_DAYS || !row?.actual) return null;
     const done = row.actual;
-    const doneCmp = done - periodOf(runningMonthTab).partial();
+    const doneCmp = done - runningPeriod.partial();
     const sp = lastYearSamePeriodOfRunning();
     const fullLY = row.lastYear || 0;
     // 去年同期佔比 <5% 屬病態基期（去年頭幾天近零），退回線性推算避免爆值
@@ -4000,11 +4026,7 @@ function Dashboard() {
   const monthProjection = _isRunningMonth(activeMonth) ? runningProjection : null;
   // 到昨天為止平均一天做多少：讓「每天還要做」有對照，一眼看出可不可及。
   // 今天還沒過完，不算進去——跟表格上面的平日平均、假日平均同一個算法（2026-12-25 老闆點頭）
-  const avgPeriod = !_isRunningMonth(activeMonth)
-    ? null
-    : todayHasData
-    ? periodOf(activeMonth, _today.getDate() - 1)
-    : viewPeriod;
+  const avgPeriod = _isRunningMonth(activeMonth) ? viewCmp : null;
   const currentDailyAvg = avgPeriod?.days.length
     ? Math.round(
         avgPeriod.uneven
@@ -4022,6 +4044,12 @@ function Dashboard() {
     : !avgPeriod.uneven && avgPeriod.missing[0] > avgLast
     ? `到 ${avgLast}日平均`
     : "平均";
+  // 跟去年比到哪一天：平常是昨天；更新還沒進來就照實寫到幾號
+  const cmpLast = runningPeriod?.days[runningPeriod.days.length - 1];
+  const cmpUpTo =
+    runningPeriod && !runningPeriod.uneven && runningPeriod.missing[0] > cmpLast
+      ? `到 ${cmpLast}日`
+      : "到昨天";
 
   // 趨勢圖提示框用：還沒過完、或數字還沒齊的月份，跟卡片一樣只比「有數字的那幾天」，
   // 依 trendChannel 口徑（全通路或單一通路）——去年、百分比要跟卡片對得起來
@@ -4043,6 +4071,8 @@ function Dashboard() {
           {
             lastYear: sp,
             yoy: sp > 0 ? round1(((actual - sp) / sp) * 100) : null,
+            actual,
+            days: days.length,
             label:
               !chKey && p.uneven
                 ? "同樣的日子"
@@ -4056,7 +4086,7 @@ function Dashboard() {
 
   // 當月 YoY：進行中月份比「去年同日區間（至昨日）」——與年度同期口徑一致，
   // 不再拿部分月比去年整月（那會讓每月前三週天天亮假紅字）；其他月份維持整月對整月
-  const monthYoyBase = lastYearSame(activeMonth, viewPeriod);
+  const monthYoyBase = lastYearSame(activeMonth, viewCmp);
   const yoy = monthYoyBase
     ? round1(((revenueCmp - monthYoyBase) / monthYoyBase) * 100)
     : 0;
@@ -4072,7 +4102,7 @@ function Dashboard() {
   const monthState =
     currentRevenue === 0 || !monthYoyBase
       ? null
-      : monthPaceRate >= 100
+      : monthPaceRate >= 100 || achieveRate >= 100
       ? { text: "✓ 正常", tone: "good" }
       : monthPaceRate >= 90
       ? { text: "小幅落後", tone: "warn" }
@@ -4094,6 +4124,17 @@ function Dashboard() {
         )
       : null;
   const yoyWord = viewPeriod.whole ? "同月" : "同期";
+  // 今天已經打了數字：「達成幾 %」含今天，去年那條紅線只到昨天，旁邊多寫今年到昨天是幾 %
+  // （2026-12-25 老闆點頭改）。兩個 % 寫出來一樣就不多寫
+  const achieveCmp =
+    _isRunningMonth(activeMonth) && todayHasData && !viewCmp.uneven && monthDuePct !== null &&
+    ((revenueCmp / currentTarget) * 100).toFixed(0) !== achieveRate.toFixed(0)
+      ? `${cmpUpTo} ${((revenueCmp / currentTarget) * 100).toFixed(0)}%`
+      : "";
+  // 各通路那塊：金額含今天、比去年不含，有寫百分比的時候才講
+  const chanCmpNote =
+    _isRunningMonth(activeMonth) && todayHasData &&
+    currentChannels.some((k) => (totals[k] || 0) > 0 && channelYoY(k, totals[k]) !== undefined);
   const annualTarget = chartData.reduce((s, i) => s + i.target, 0);
   // 同期目標（僅已有實績月份的目標加總）→ 用來判斷 AHEAD / ON TRACK / BEHIND
   // 同期目標：過去月份計整月、進行中月份依時間進度折算——
@@ -4176,12 +4217,6 @@ function Dashboard() {
       : 0;
   const avgMonthly =
     effectiveMonthsUsed > 0 ? Math.round(ytdCmp / effectiveMonthsUsed) : 0;
-  const monthsLabelDays = Math.max(runningElapsed, runningHasActual ? 1 : 0);
-  const monthsLabel = runningHasActual
-    ? completedMonthsCount > 0
-      ? `${completedMonthsCount}個月+${monthsLabelDays}天`
-      : `本月${monthsLabelDays}天`
-    : `${monthsWithActual.length} 個月`;
   // 正在看還沒開始的年度：目標＝前一年度的營收，前一年度還沒過完就會繼續變
   const prevYearOpen =
     Number(activeYear) > (_today.getMonth() >= 3 ? _today.getFullYear() : _today.getFullYear() - 1);
@@ -4190,8 +4225,12 @@ function Dashboard() {
     : "去年這個月沒有資料，算不出目標";
   const usedSeasonalProjection = ytdLastYear > 0 && fullLastYear > 0;
   // 沒有百分比可以給時要說的原因：去年真的沒資料，跟「今年的還沒進來」是兩回事
-  const noCompareText = (lastYearFull) =>
-    lastYearFull > 0 ? "數字還沒進來，先不比" : "去年沒有資料可以比";
+  const noCompareText = (lastYearFull, running) =>
+    !(lastYearFull > 0)
+      ? "去年沒有資料可以比"
+      : running && todayHasData && _today.getDate() === 1
+      ? "今天還沒過完，明天開始比"
+      : "數字還沒進來，先不比";
   // 12 個月都過完了：不能再說「預估」
   const yearDone =
     !runningMonthTab && remainingCapacity === 0 && periodOf("3月").missing.length === 0;
@@ -4398,82 +4437,78 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
   ]);
   const daysInTitle = isDense && !!currentDailyAvg && paceInfo.status === "current" && paceInfo.hasTarget && paceInfo.needDaily > 0;
 
-  // 自動生成的戰情摘要：年度進度 → 全年預估與配速 → 本月現況，
-  // 一鍵複製直接貼 LINE 回報，不用自己抄數字
+  // 自動生成的戰情摘要：年度 → 本月，一鍵複製直接貼 LINE 回報，不用自己抄數字。
+  // 一行只講一件事，用平常講話的寫法（2026-12-25 老闆點頭改）；年度、本月中間空一行
+  const moreLess = (v) => `${v < 0 ? "少" : "多"} ${money(Math.abs(v))}`;
+  // 累計算到哪一天：沒過完的月份寫日期（今天打了就到今天），過完的寫到哪個月
+  const briefFrom = monthsWithActual[0]?.month;
+  const briefTo = runningHasActual
+    ? `${runningMonthTab.replace("月", "")}/${todayHasData ? _today.getDate() : cmpLast || _today.getDate()}`
+    : monthsWithActual[monthsWithActual.length - 1]?.month;
+  const briefSpan = yearDone
+    ? "全年"
+    : briefFrom === briefTo
+    ? briefTo
+    : runningHasActual && briefFrom === runningMonthTab
+    ? `到 ${briefTo} `
+    : `${briefFrom}到${runningHasActual ? ` ${briefTo} ` : briefTo}`;
+  // 成長率 0：目標＝去年，「比去年少多少」跟「比現在該到的少多少」是同一個數字，寫一行就好
+  const briefSame = ytdLastYear > 0 && Math.round(ytdLastYear) === Math.round(ytdTarget);
+  const briefVs = yearDone ? "比去年" : todayHasData ? `${cmpUpTo}比去年` : "比去年同期";
+  const briefYoy = `${ytdYoY >= 0 ? "+" : ""}${ytdYoY.toFixed(1)}%`;
   const execBrief =
     ytd === 0
-      ? `【FY${activeYear} 戰情摘要】還沒有營收資料。`
+      ? `【${activeYear} 年度戰情摘要】\n還沒有營收資料`
       : [
-          `【FY${activeYear} 戰情摘要】累計 ${money(ytd)}（${monthsLabel}），達年度目標 ${annualRate.toFixed(
-            1
-          )}%${
-            ytdTarget > 0
-              ? `，比${paceBase}${paceGapText}（${paceState.text}）`
-              : ""
-          }${
-            ytdLastYear > 0
-              ? `、比去年同期 ${ytdYoY >= 0 ? "+" : ""}${ytdYoY.toFixed(1)}%`
-              : ""
-          }。`,
-          `${
-            yearDone
-              ? `全年 ${money(ytd)}`
-              : !projectionReady
-              ? `滿 ${MONTH_PROJECTION_MIN_DAYS} 天後才會預估全年`
-              : `預估全年 ${money(projectedAnnual)}（${
-                  usedSeasonalProjection ? "照去年走勢" : "照目前平均"
-                }）`
-          }${
-            !projectionReady || !annualTarget
-              ? ""
-              : projectedAnnual >= annualTarget
-              ? `，比目標多 ${money(projectedAnnual - annualTarget)}`
-              : `，比目標少 ${money(annualTarget - projectedAnnual)}`
-          }${
-            remainingCapacity > 0
-              ? lastFiscalMonth
-                ? needDailyAnnual > 0
-                  ? `，剩 ${runningRemainDays} 天每天要 ${money(needDailyAnnual)} 才達到年度目標`
-                  : "，年度目標已經達到"
-                : needMonthly > 0
-                ? monthNeeds
-                  ? needPct <= 0
-                    ? `，${needLabel.replace("要做", "").replace("每個月", "每月")}${needPctText} 就夠`
-                    : `，${needLabel.replace("做", "").replace("每個月", "每月")}${needPctText}`
-                  : `，剩下每月要 ${money(needMonthly)}`
-                : "，年度目標已經達到"
-              : // 3/31 當天手 key 了進度，剩餘產能雖是 0，但這一天還沒過完，不可宣告「已完整」
-              runningMonthTab
-              ? ""
-              : ""
-          }。`,
+          [
+            `【${activeYear} 年度戰情摘要】`,
+            `${briefSpan}做了 ${money(ytd)}`,
+            annualTarget > 0 && `達成年度目標 ${annualRate.toFixed(1)}%${ytdTarget > 0 ? `，${paceState.text}` : ""}`,
+            ytdLastYear > 0 &&
+              (briefSame
+                ? `${briefVs}${paceDiff === 0 ? "一樣" : moreLess(paceDiff)}（${briefYoy}）`
+                : `${briefVs} ${briefYoy}`),
+            ytdTarget > 0 && !briefSame && `比${paceBase}${paceGapText}`,
+            !yearDone &&
+              (projectionReady
+                ? `預估全年 ${money(projectedAnnual)}（${usedSeasonalProjection ? "照去年走勢" : "照目前平均"}）`
+                : `滿 ${MONTH_PROJECTION_MIN_DAYS} 天後才會預估全年`),
+            !yearDone && projectionReady && annualTarget > 0 && `比年度目標${moreLess(projectedAnnual - annualTarget)}`,
+            remainingCapacity > 0 &&
+              ((lastFiscalMonth ? needDailyAnnual : needMonthly) <= 0
+                ? "年度目標已經達到"
+                : lastFiscalMonth
+                ? `剩 ${runningRemainDays} 天，每天要 ${money(needDailyAnnual)} 才到年度目標`
+                : !monthNeeds
+                ? `剩下每月要 ${money(needMonthly)}`
+                : needPct <= 0
+                ? `${needLabel.replace("要做", "").replace("每個月", "每月")}${needPctText}就夠`.replace("%就", "% 就")
+                : `${needLabel.replace("做", "").replace("每個月", "每月")}${needPctText}`),
+          ],
           paceInfo.status === "future" && currentRevenue === 0
-            ? `${activeMonth}還沒開始${currentTarget > 0 ? `，目標 ${money(currentTarget)}` : ""}。`
-            : `${activeMonth}${
-            paceInfo.status === "past"
-              ? pastGapText
-                ? pastGapText.startsWith("到 ") ? pastGapText : `（${pastGapText}）`
-                : "整個月"
-              : "做了"
-          } ${money(currentRevenue)}${
-            currentTarget > 0 ? `（達成 ${achieveRate.toFixed(1)}%）` : ""
-          }${
-            monthProjection && currentTarget > 0
-              ? `，預估整月 ${money(monthProjection)}（${(
-                  (monthProjection / currentTarget) *
-                  100
-                ).toFixed(0)}%）`
-              : ""
-          }${
-            paceInfo.status === "current" && paceInfo.hasTarget
-              ? paceInfo.needDaily > 0
-                ? `，剩 ${paceInfo.remaining} 天每天要 ${money(
-                    paceInfo.needDaily
-                  )}${currentDailyAvg ? `（${avgWord} ${money(currentDailyAvg)}）` : ""}`
-                : "，本月已達標"
-              : ""
-          }。`,
-        ].join("\n");
+            ? [`【${activeMonth}】還沒開始${currentTarget > 0 ? `，目標 ${money(currentTarget)}` : ""}`]
+            : [
+                `【${activeMonth}】${
+                  paceInfo.status !== "past" ? "做了" : !pastGapText ? "整個月" : pastGapText.startsWith("到 ") ? `${pastGapText}做了` : "做了"
+                } ${money(currentRevenue)}${currentTarget > 0 ? `，達成 ${achieveRate.toFixed(1)}%` : ""}`,
+                paceInfo.status === "past" && pastGapText && !pastGapText.startsWith("到 ") && pastGapText,
+                monthProjection &&
+                  currentTarget > 0 &&
+                  `月底預估 ${money(monthProjection)}，目標的 ${((monthProjection / currentTarget) * 100).toFixed(0)}%`,
+                paceInfo.status === "current" &&
+                  paceInfo.hasTarget &&
+                  (paceInfo.needDaily > 0 ? `剩 ${paceInfo.remaining} 天，每天要 ${money(paceInfo.needDaily)}` : "本月已達標"),
+                paceInfo.status === "current" &&
+                  paceInfo.hasTarget &&
+                  paceInfo.needDaily > 0 &&
+                  currentDailyAvg &&
+                  `${avgWord} ${money(currentDailyAvg)}`,
+              ],
+        ]
+          .map((lines) => lines.filter(Boolean).join("\n"))
+          .join("\n\n");
+  // 畫面上年度、本月分兩塊；複製出去的是同一段字
+  const briefBlocks = execBrief.split("\n\n").map((t) => <span key={t}>{t}</span>);
 
   const copyBrief = async () => {
     // 防線：全通路已自動餵數，唯一風險是排程沒跑（數字停在更早的日子）——
@@ -4532,12 +4567,17 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
   // ⚠ 2026-09-04 教訓：曾把對照窗口自動砍到「有資料的最後一天」，結果選 1-15 卻顯示
   // 「去年同期(1-4日)」＝ UI 偷改老闆的選擇，看起來像卡住。數字不動手腳，
   // 改成在進行中月份選到「還沒有資料的天數」時掛一片提醒 chip，讓偏低的年增有解釋。
+  // 唯一不比的是「今天」：還沒過完，跟最上面的「比去年同期」同一把尺；選的範圍和合計都不動，
+  // 旁邊寫明「不含今天」。選到今天以後、或整個月，照舊整段比
+  const rangeTodayOnly = !!todayDay && effRangeStart === todayDay && effRangeEnd === todayDay;
+  const rangeSkipToday = !!todayDay && effRangeEnd === todayDay && !rangeTodayOnly;
+  const rangeCmpEnd = rangeSkipToday ? todayDay - 1 : effRangeEnd;
   const lastDataDay = viewPeriod.whole ? effRangeEnd : viewLastDay;
   // 區間裡完全沒有數字的日子（還沒到的、該進來卻還沒進來的），跟只進來一部分的日子
   const inRange = (d) => d >= effRangeStart && d <= effRangeEnd;
   const rangeEmptyCount = viewPeriod.whole
     ? 0
-    : effRangeEnd - effRangeStart + 1 - viewPeriod.days.filter(inRange).length;
+    : rangeCmpEnd - effRangeStart + 1 - viewPeriod.days.filter((d) => inRange(d) && d <= rangeCmpEnd).length;
   const rangeUneven = viewMissing.filter((d) => inRange(d) && !viewPeriod.both.includes(d));
   const rangeGaps = viewPeriod.both.filter((d) => inRange(d) && d < lastDataDay);
   const rangeIncomplete = rangeEmptyCount > 0 || rangeUneven.length > 0;
@@ -4547,7 +4587,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
     lastDataDay === 0
       ? "這個月的數字還沒進來"
       : [
-          effRangeEnd > lastDataDay
+          rangeCmpEnd > lastDataDay
             ? lastDataDay === todayDay
               ? `今天才 ${lastDataDay} 日`
               : `數字只到 ${lastDataDay} 日`
@@ -4569,10 +4609,10 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
       ? sumMonthRange(
           lastYearState,
           effRangeStart,
-          Math.min(effRangeEnd, getDaysInMonth(prevYearKey, activeMonth))
+          Math.min(rangeCmpEnd, getDaysInMonth(prevYearKey, activeMonth))
         )
       : // 2023 年度只留了每月總額：看整個月就用總額比，看某幾天就說沒有每日資料
-      effRangeStart === 1 && effRangeEnd >= daysInMonth
+      effRangeStart === 1 && rangeCmpEnd >= daysInMonth
       ? currentChart.lastYear || null
       : null;
     const idx = MONTH_TABS.indexOf(activeMonth);
@@ -4584,17 +4624,17 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
       ? sumMonthRange(
           prevMonthState,
           effRangeStart,
-          Math.min(effRangeEnd, getDaysInMonth(prevMonthYear, prevMonthTab))
+          Math.min(rangeCmpEnd, getDaysInMonth(prevMonthYear, prevMonthTab))
         )
       : 0;
     // 選到整個月時，去年、上個月也是拿整個月在比：名字要寫「整月」，不能跟大卡的「同期」同名
     const fromFirst = effRangeStart === 1;
     const lastYearWhole =
-      fromFirst && effRangeEnd >= daysInMonth && effRangeEnd >= getDaysInMonth(prevYearKey, activeMonth);
+      fromFirst && rangeCmpEnd >= daysInMonth && rangeCmpEnd >= getDaysInMonth(prevYearKey, activeMonth);
     const prevWhole =
-      fromFirst && effRangeEnd >= daysInMonth && effRangeEnd >= getDaysInMonth(prevMonthYear, prevMonthTab);
+      fromFirst && rangeCmpEnd >= daysInMonth && rangeCmpEnd >= getDaysInMonth(prevMonthYear, prevMonthTab);
     return { lastYear, prevMonth, prevMonthTab, lastYearWhole, prevWhole };
-  }, [allYears, activeYear, activeMonth, effRangeStart, effRangeEnd, daysInMonth, currentChart.lastYear]);
+  }, [allYears, activeYear, activeMonth, effRangeStart, rangeCmpEnd, daysInMonth, currentChart.lastYear]);
 
   // 區間裡一天都還沒發生（2026-11-13）：還沒開始的月份、每月 1 號早上資料還沒進來、
   // 或進行中月份選到的全是未來的天數。合計一定是 0，照算會顯示「去年同期 -100.0%」
@@ -4607,15 +4647,18 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
       _activeCal.calendarMonth > _today.getMonth() + 1);
   const rangeNotStarted =
     (_activeIsFuture && rangeTotals.total === 0) ||
-    rangeEmptyCount === effRangeEnd - effRangeStart + 1;
+    rangeEmptyCount === rangeCmpEnd - effRangeStart + 1;
+  const rangeCmpTotal = rangeSkipToday
+    ? rangeTotals.total - sumMonthRange(monthData, todayDay, todayDay)
+    : rangeTotals.total;
 
   const rangeYoY =
-    !rangeNotStarted && rangeStats.lastYear > 0
-      ? round1(((rangeTotals.total - rangeStats.lastYear) / rangeStats.lastYear) * 100)
+    !rangeNotStarted && !rangeTodayOnly && rangeStats.lastYear > 0
+      ? round1(((rangeCmpTotal - rangeStats.lastYear) / rangeStats.lastYear) * 100)
       : null;
   const rangeMoM =
-    !rangeNotStarted && rangeStats.prevMonth > 0
-      ? round1(((rangeTotals.total - rangeStats.prevMonth) / rangeStats.prevMonth) * 100)
+    !rangeNotStarted && !rangeTodayOnly && rangeStats.prevMonth > 0
+      ? round1(((rangeCmpTotal - rangeStats.prevMonth) / rangeStats.prevMonth) * 100)
       : null;
 
   // 表格底部總計：全月時顯示月總計，選了區間就顯示區間總計
@@ -5212,23 +5255,46 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
       return [e.month, v == null ? null : Math.round(v) || 0];
     })
   );
-  const monthTick = ({ x, y, payload }) => {
+  // 手機一格只有二十幾 px：% 寫在圖下面那句，數字排成一排。
+  // 先算排不排得下，隔壁兩個月會黏在一起才一上一下錯開
+  const phoneOneRow = window.innerWidth < 390 ? 12.5 : 13;
+  const phoneTwoRows = trendRows.some((row, i) => {
+    const wide = (r) => {
+      const d = r && trendDelta[r.month];
+      return d == null ? 0 : (String(Math.abs(d)).length * 0.6 + (d > 0 ? 0.6 : d < 0 ? 0.36 : 0)) * phoneOneRow;
+    };
+    const [a, b] = [wide(row), wide(trendRows[i + 1])];
+    return a > 0 && b > 0 && (a + b) / 2 + 3 > (window.innerWidth - 82) / 12;
+  });
+  const phoneDeltaSize = !phoneTwoRows ? phoneOneRow : window.innerWidth < 350 ? 13 : 14;
+  const monthTick = (phone) => ({ x, y, payload, index }) => {
     const d = trendDelta[payload.value];
     return (
       <g transform={`translate(${x},${y})`} style={{ fontFamily: "'Noto Sans TC', sans-serif" }}>
-        <text y={13} textAnchor="middle" fill={tc.textDim} fontSize={isDense ? 14 : 16}>{payload.value}</text>
+        <text y={13} textAnchor="middle" fill={tc.textDim} fontSize={phone || isDense ? 14 : 16}>
+          {phone ? payload.value.replace("月", "") : payload.value}
+        </text>
         {d != null && (
-          <text y={34} textAnchor="middle" fill={d >= 0 ? tc.green : tc.red} fontSize={isDense ? 13.5 : 15} fontWeight={700}>
-            {d > 0 ? "+" : ""}{d}{isDense ? "" : "%"}
+          <text
+            y={phone ? (phoneTwoRows && index % 2 ? 48 : 32) : 34}
+            textAnchor="middle"
+            fill={d >= 0 ? tc.green : tc.red}
+            fontSize={phone ? phoneDeltaSize : isDense ? 13.5 : 15}
+            fontWeight={700}
+          >
+            {d > 0 ? "+" : ""}{d}{phone || isDense ? "" : "%"}
           </text>
         )}
       </g>
     );
   };
+  // 手機左邊的刻度：到千萬才需要比較寬，平常留給長條和月份
+  const phoneAxisW = trendRows.some((e) => Math.max(e.actual + (e.rest || 0), e.lastYear, e.target || 0) > 8000000) ? 52 : 44;
   // 走勢圖本體：電腦版與手機共用，手機只把字放大、長條變細
   const trendChart = (phone) => (
       <ComposedChart
         data={trendRows}
+        {...(phone ? { margin: { top: 5, right: 0, bottom: 0, left: 0 } } : {})}
         barCategoryGap={phone ? 6 : isDense ? "20%" : 28}
         accessibilityLayer={false}
       >
@@ -5239,19 +5305,14 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
         />
         <XAxis
           dataKey="month"
-          // 手機 12 個月的字放大後排不下：只寫數字；最窄的手機（<360px）隔一個月寫一個，不會黏在一起
-          {...(phone ? { interval: window.innerWidth < 360 ? 1 : 0, tickFormatter: (m) => m.replace("月", "") } : isDense ? { interval: 0 } : {})}
+          {...(phone || isDense ? { interval: 0 } : {})}
           tickLine={false}
           axisLine={false}
-          height={phone ? 30 : 44}
-          tick={phone ? {
-            fill: tc.textDim,
-            fontSize: 14,
-            fontFamily: "'Noto Sans TC', sans-serif",
-          } : monthTick}
+          height={phone ? (phoneTwoRows ? 60 : 44) : 44}
+          tick={monthTick(phone)}
         />
         <YAxis
-          {...(phone ? { width: 52 } : {})}
+          {...(phone ? { width: phoneAxisW } : {})}
           tickFormatter={(v) =>
             Math.round(Number(v) / 10000) + "萬"
           }
@@ -5259,7 +5320,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           axisLine={false}
           tick={{
             fill: tc.textDim,
-            fontSize: phone ? 14 : 16,
+            fontSize: phone ? 13 : 16,
             fontFamily: "'Noto Sans TC', sans-serif",
           }}
         />
@@ -5507,16 +5568,27 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
       syncing: "存檔中…",
       synced: "已存好 ✓",
     }[syncState];
-    // 「全年走勢」收起來時先講結果：過完的月份裡有幾個比去年好（跟著圖上選的通路）
-    const doneMonths = deferredTrendData.filter(
-      (e) => e.actual > 0 && e.lastYear > 0 && e.month !== runningMonthTab && !trendCompare[e.month]
+    // 「全年走勢」收起來時先講結果：幾個月比去年差、哪幾個月比去年好（跟著圖上選的通路）。
+    // 只寫好的那幾個月，會看不出其實多半比去年差（2026-12-25 老闆點頭改）。
+    // 這個月滿 5 天就算進去，跟圖上一樣只比到昨天
+    const [winMonths, loseMonths] = [true, false].map((up) =>
+      deferredTrendData
+        .filter((e) => {
+          const cmp = trendCompare[e.month];
+          if (!(e.actual > 0 && e.lastYear > 0)) return false;
+          if (e.month === runningMonthTab)
+            return !!cmp && cmp.yoy !== null && cmp.days >= MONTH_PROJECTION_MIN_DAYS && (cmp.actual >= cmp.lastYear) === up;
+          return !cmp && (e.actual >= e.lastYear) === up;
+        })
+        .map((e) => e.month)
     );
-    const winMonths = doneMonths.filter((e) => e.actual >= e.lastYear).map((e) => e.month);
-    const phoneTrendSub = doneMonths.length
-      ? winMonths.length >= 1 && winMonths.length <= 3
-        ? `比去年好的月份：${winMonths.join("、")}`
-        : `過完的 ${doneMonths.length} 個月，${winMonths.length} 個月比去年好`
-      : "今年每個月，跟去年、目標比";
+    const trendSides = [[loseMonths, "差"], [winMonths, "好"]].sort((x, y) => y[0].length - x[0].length);
+    const [[more, moreWord], [few, fewWord]] = trendSides;
+    const phoneTrendSub = !more.length
+      ? "今年每個月，跟去年、目標比"
+      : !few.length
+      ? `${more.length === 1 ? more[0] : `${more.length} 個月都`}比去年${moreWord}`
+      : <>{`${more.length} 個月比去年${moreWord}，${few.length <= 2 ? few.join("、") : `${few.length} 個月`}`}<i className="ph-w">比去年</i>{fewWord}</>;
     // 圖下面寫目前這個月的數字：點哪根長條就換哪個月
     const picked = deferredTrendData.find((e) => e.month === activeMonth);
     const pickedCmp = trendCompare[activeMonth];
@@ -5607,8 +5679,8 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                 ? "每天早上 07:30 自動寫入昨天的數字"
                 : "這個月還沒開始"
               : monthYoyBase
-              ? <>比去年{yoyWord} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b>{running && todayHasData && <small className="ph-yet">今天還沒過完</small>}</>
-              : noCompareText(currentChart.lastYear)}
+              ? <>比去年{yoyWord} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b>{running && todayHasData && <small className="ph-yet">算{cmpUpTo}</small>}</>
+              : noCompareText(currentChart.lastYear, _isRunningMonth(activeMonth))}
           </p>
           {lagText && <p className="ph-lag">少在{lagText}</p>}
           {!waiting && currentTarget > 0 && (
@@ -5616,7 +5688,10 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               <div className="ph-goal">
                 <b>達成 {achieveRate.toFixed(0)}%</b>
                 {paceInfo.status === "current" && (
-                  <span>{monthDuePct === null ? `時間過了 ${paceInfo.timePct.toFixed(0)}%` : `照去年該到 ${monthDuePct.toFixed(0)}%`}</span>
+                  <span className={achieveCmp ? "pair" : undefined}>
+                    {achieveCmp && <em>{achieveCmp}</em>}
+                    {monthDuePct === null ? `時間過了 ${paceInfo.timePct.toFixed(0)}%` : `${achieveCmp ? "去年" : "照去年該到"} ${monthDuePct.toFixed(0)}%`}
+                  </span>
                 )}
               </div>
               <div className="ph-bar">
@@ -5659,7 +5734,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           </div>
           <div className="ph-mid">{waiting ? (syncState === "error" ? "—" : "讀取中…") : money(ytd)}</div>
           <p className="ph-yoy">
-            {waiting ? (syncState === "error" ? "連不上雲端" : "正在抓雲端的數字") : ytd === 0 ? "還沒有數字" : ytdLastYear > 0 ? <>比去年同期 <b className={ytdYoY >= 0 ? "up" : "down"}>{phonePct(ytdYoY)}</b></> : noCompareText(fullLastYear)}
+            {waiting ? (syncState === "error" ? "連不上雲端" : "正在抓雲端的數字") : ytd === 0 ? "還沒有數字" : ytdLastYear > 0 ? <>比去年同期 <b className={ytdYoY >= 0 ? "up" : "down"}>{phonePct(ytdYoY)}</b></> : noCompareText(fullLastYear, true)}
           </p>
           {!waiting && (
             <>
@@ -5744,6 +5819,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                 </button>
                 {open && (
                   <div className="ph-form">
+                    <p className="ph-blank">沒賣的空著就好，不用打 0</p>
                     {cells.map((k, i) => {
                       const cid = `c-${row.day}-${k}`;
                       return (
@@ -5802,7 +5878,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
 
         {/* ④ 各通路 */}
         <section className="ph-card" data-zone="各通路">
-          <div className="ph-head"><h2>各通路<small>{activeMonth}</small></h2></div>
+          <div className="ph-head"><h2>各通路<small>{activeMonth}{chanCmpNote && <><i className="ph-w">含今天</i>，比去年算{cmpUpTo}</>}</small></h2></div>
           {donutData.length === 0 && <p className="ph-note">{waiting ? (syncState === "error" ? "連不上雲端" : "讀取中…") : "這個月還沒有營收。"}</p>}
           {shownCh.map((c) => {
             const share = currentRevenue ? (c.value / currentRevenue) * 100 : 0;
@@ -5851,7 +5927,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               {Number(targetGrowthRate) === 0
                 ? "長條＝今年，線＝去年（也是目標）"
                 : "長條＝今年，實線＝去年，虛線＝目標"}
-              {trendRest > 0 ? "，虛線框＝月底預估" : ""}。點長條換月份。
+              {trendRest > 0 ? "，虛線框＝月底預估" : ""}{Object.values(trendDelta).some((d) => d != null) ? "，數字＝比去年%" : ""}，點長條換月份
             </p>
           </>
         ))}
@@ -5887,9 +5963,9 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                   {`⚠ ${rangeNote}${rangeYoY === null && rangeMoM === null ? "" : "，下面的百分比會偏低"}。`}
                 </p>
               )}
-              {phoneLine(`${effRangeStart}–${effRangeEnd} 日合計`, money(rangeTotals.total))}
-              {phoneLine(rangeStats.lastYearWhole ? `比去年${activeMonth}整月` : "比去年同期", rangeYoY === null ? "—" : phonePct(rangeYoY), rangeStats.lastYear === null ? "去年沒有每日資料" : `去年 ${money(rangeStats.lastYear)}`, rangeYoY === null ? "" : rangeYoY >= 0 ? "up" : "down")}
-              {phoneLine(`比${rangeStats.prevMonthTab}${rangeStats.prevWhole ? "整月" : "同一段"}`, rangeMoM === null ? "—" : phonePct(rangeMoM), `${rangeStats.prevMonthTab} ${money(rangeStats.prevMonth)}`, rangeMoM === null ? "" : rangeMoM >= 0 ? "up" : "down")}
+              {phoneLine(`${effRangeStart}–${effRangeEnd} 日合計`, money(rangeTotals.total), rangeSkipToday && rangeHasToday ? `到昨天 ${money(rangeCmpTotal)}` : null)}
+              {phoneLine(rangeStats.lastYearWhole ? `比去年${activeMonth}整月` : "比去年同期", rangeYoY === null ? "—" : phonePct(rangeYoY), rangeStats.lastYear === null ? "去年沒有每日資料" : `去年 ${money(rangeStats.lastYear)}${rangeSkipToday ? "，不含今天" : ""}`, rangeYoY === null ? "" : rangeYoY >= 0 ? "up" : "down")}
+              {phoneLine(`比${rangeStats.prevMonthTab}${rangeStats.prevWhole ? "整月" : "同一段"}`, rangeMoM === null ? "—" : phonePct(rangeMoM), `${rangeStats.prevMonthTab} ${money(rangeStats.prevMonth)}${rangeSkipToday ? "，不含今天" : ""}`, rangeMoM === null ? "" : rangeMoM >= 0 ? "up" : "down")}
               {phoneLine("平日平均", dayTypeStats.wdDays ? money(dayTypeStats.avgWeekday) : "—", `${dayTypeStats.wdDays} 天${rangeHasToday ? "，不含今天" : ""}`)}
               {phoneLine(
                 "假日平均",
@@ -5908,6 +5984,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           `${money(roasStats.totalSpend)}${roasStats.adPct === null ? "" : `，佔營收 ${roasStats.adPct.toFixed(1)}%`}`,
           () => (
             <>
+              {adStory && <p className="ph-story">{adStory.split("，")[0]}，<span>{adStory.split("，")[1]}</span></p>}
               {phoneLine("整體 ROAS", roasFmt(roasStats.mer), `總營收 ÷ 總廣告費${ratioUpTo ? `，下面都${ratioUpTo}` : ""}`)}
               {phoneLine("網店 ROAS", roasFmt(roasStats.web), `÷ Google＋Meta，平常 ${ROAS_BENCHMARKS.web}x`, roasStats.web === null ? "" : roasStats.web >= ROAS_BENCHMARKS.web ? "up" : "down")}
               {phoneLine("蝦皮 ROAS", roasFmt(roasStats.shopee), `÷ 蝦皮廣告費，平常 ${ROAS_BENCHMARKS.shopee}x`, roasStats.shopee === null ? "" : roasStats.shopee >= ROAS_BENCHMARKS.shopee ? "up" : "down")}
@@ -6026,7 +6103,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                 <b>%</b>
               </label>
               <h3>貼 LINE 用的摘要</h3>
-              <p className="ph-brief">{execBrief}</p>
+              <p className="ph-brief">{briefBlocks}</p>
               <button type="button" className="ph-btn wide" onClick={copyBrief}>
                 <Copy size={18} />
                 {briefCopied ? "已複製 ✓" : "複製摘要"}
@@ -6483,10 +6560,11 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
         .exec-brief-head .btn-add { padding: 0 calc(14 * var(--u)); }
         .exec-brief-text {
           font-size: max(12px, calc(16 * var(--t)));
-          line-height: 1.7;
+          line-height: 1.5;
           color: var(--text-secondary);
           white-space: pre-line;
           overflow-wrap: anywhere;
+          display: flex; flex-wrap: wrap; gap: calc(8 * var(--u)) calc(28 * var(--u));
         }
         .summary-box {
           background: var(--bg-elevated);
@@ -7740,7 +7818,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 >
-                  {theme === "dark" ? (
+                  {theme !== "dark" ? (
                     <>
                       <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
                     </>
@@ -7838,7 +7916,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                 ytd > 0
                   ? ytdLastYear > 0
                     ? `比去年同期 ${ytdYoY >= 0 ? "+" : ""}${ytdYoY.toFixed(1)}%`
-                    : noCompareText(fullLastYear)
+                    : noCompareText(fullLastYear, true)
                   : "還沒有資料"
               }
               tone={ytdYoY > 0 ? "green" : ytdYoY < 0 ? "red" : "gray"}
@@ -7847,7 +7925,11 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               variant="primary"
               foot={
                 ytdLastYear > 0
-                  ? `${ytdCmp < ytdLastYear ? "少" : "多"} ${money(Math.abs(ytdCmp - ytdLastYear))}，去年同期 ${money(ytdLastYear)}`
+                  ? !todayHasData
+                    ? `${ytdCmp < ytdLastYear ? "少" : "多"} ${money(Math.abs(ytdCmp - ytdLastYear))}，去年同期 ${money(ytdLastYear)}`
+                    : `${cmpUpTo} ${money(ytdCmp)}，去年同期 ${money(ytdLastYear)}${
+                        isDense ? "" : `，${ytdCmp < ytdLastYear ? "少" : "多"} ${money(Math.abs(ytdCmp - ytdLastYear))}`
+                      }`
                   : ""
               }
             />
@@ -7855,7 +7937,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               title={`${activeMonth} 當月營收`}
               helper={
                 _isRunningMonth(activeMonth)
-                  ? recentDaysText.replace(/^含今天 [^，]+/, "$&（還沒過完）") || runningUpTo
+                  ? recentDaysText.replace(/^含今天 [^，]+/, isDense ? "$&（先不比）" : "$&（還沒過完，先不比）") || runningUpTo
                   : paceInfo.status === "past"
                   ? pastUpTo
                   : "還沒開始"
@@ -7867,7 +7949,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     ? `比去年${yoyWord} ${
                         yoy >= 0 ? "+" : ""
                       }${yoy.toFixed(1)}%`
-                    : noCompareText(currentChart.lastYear)
+                    : noCompareText(currentChart.lastYear, _isRunningMonth(activeMonth))
                   : noRevenueText
               }
               tone={yoy > 0 ? "green" : yoy < 0 ? "red" : "gray"}
@@ -7883,10 +7965,11 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       label: `達成 ${achieveRate.toFixed(0)}%`,
                       ...(paceInfo.status === "current" && {
                         due: monthDuePct ?? paceInfo.timePct,
+                        pre: achieveCmp,
                         note:
                           monthDuePct === null
                             ? `時間過了 ${paceInfo.timePct.toFixed(0)}%`
-                            : `去年這時候 ${monthDuePct.toFixed(0)}%`,
+                            : `${achieveCmp ? "去年" : "去年這時候"} ${monthDuePct.toFixed(0)}%`,
                       }),
                     }
                   : null
@@ -8051,7 +8134,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       </div>
                       <div className="stat-value">{achieveRate.toFixed(1)}%</div>
                       <div className="stat-note">
-                        {_isRunningMonth(activeMonth) && runningElapsed > 0 && runningCoreDays < MONTH_PROJECTION_MIN_DAYS
+                        {_isRunningMonth(activeMonth) && currentRevenue > 0 && runningCoreDays < MONTH_PROJECTION_MIN_DAYS
                           ? `本月達成率；滿 ${MONTH_PROJECTION_MIN_DAYS} 天後這格改顯示月底預估`
                           : "本月達成率"}
                       </div>
@@ -8175,13 +8258,13 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       type="button"
                       className="btn-add"
                       onClick={copyBrief}
-                      title="複製三行摘要文字"
+                      title="複製摘要文字"
                     >
                       <Copy size={12} />
                       {briefCopied ? "已複製 ✓" : "複製"}
                     </button>
                   </div>
-                  {briefOpen && <div className="exec-brief-text">{execBrief}</div>}
+                  {briefOpen && <div className="exec-brief-text">{briefBlocks}</div>}
                 </div>
                 <div className="exec-side">
                   <div className="summary-box">
@@ -8285,7 +8368,9 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                 icon={PieIcon}
                 title="營收結構"
                 desc={
-                  donutData.some((d) => channelYoY(d.key, d.value) !== undefined)
+                  chanCmpNote
+                    ? `${activeMonth}各通路做多少、佔幾成（含今天）；比去年只算${cmpUpTo}`
+                    : donutData.some((d) => channelYoY(d.key, d.value) !== undefined)
                     ? `${activeMonth}各通路做多少、佔幾成、比去年${viewPeriod.whole ? "同月" : "同一段日子"}多或少`
                     : `${activeMonth}各通路做多少、佔幾成${
                         viewPeriod.running && currentRevenue > 0
@@ -9104,6 +9189,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     <div className="range-chip">
                       {effRangeStart}–{effRangeEnd}日 合計{" "}
                       <strong>{money(rangeTotals.total)}</strong>
+                      {rangeSkipToday && rangeHasToday && <span>到昨天 {money(rangeCmpTotal)}</span>}
                     </div>
                     {/* 選到還沒有資料的天數時說清楚，右邊的 YoY／MoM 照選取區間硬比、
                         不動手腳，但要讓偏低的百分比有解釋（不是資料出錯） */}
@@ -9188,7 +9274,11 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                         </span>
                       )}
                     </div>
-                    {rangeHasToday && <span className="range-tail">平均不含今天</span>}
+                    {(rangeHasToday || rangeSkipToday) && (
+                      <span className="range-tail">
+                        {rangeSkipToday ? (rangeHasToday ? "比較和平均都不含今天" : "比較不含今天") : "平均不含今天"}
+                      </span>
+                    )}
                     </div>
                   </div>
                 </div>
