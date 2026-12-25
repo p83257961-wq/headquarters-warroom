@@ -1977,6 +1977,7 @@ const PHONE_CSS = `
   .ph-line b { flex: 0 0 auto; font-size: 18px; font-weight: 700; }
   .ph-rate span { flex: 1; }
   .ph-rate input { width: 96px; }
+  .ph-rate small { text-wrap: balance; }
   .ph-chart { height: 270px; margin: 14px -12px 0 -8px; }
   .ph-chart .recharts-surface { overflow: visible; }
   .ph-range { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
@@ -2016,7 +2017,8 @@ const PHONE_CSS = `
   .ph-note.ph-w { font-size: clamp(14.5px, 4.1vw, 16px); }
   .ph-day-top i i, .ph-form small i { font-style: normal; }
   @media (max-width: 374px) { .ph-m { display: none; } }
-  @media (max-width: 350px) { .ph-day-top .ph-tag:is(.low, .spike) ~ strong small { display: none; } .ph-day .ph-form label:not(.auto) span { font-size: 15px; } .ph-day .ph-form small { margin-left: 2px; font-size: 12.5px; } }
+  .ph-n { display: none; }
+  @media (max-width: 350px) { .ph-n { display: block; } .ph-day-top .ph-tag:is(.low, .spike) ~ strong small { display: none; } .ph-day .ph-form label:not(.auto) span { font-size: 15px; } .ph-day .ph-form small { margin-left: 2px; font-size: 12.5px; } }
   @media (max-width: 350px) { .ph-w { display: none; } .ph h1 { font-size: 20px; } .ph-brief { line-height: 1.4; } }
   @media (max-width: 389px) { .ph .ph-chart { max-height: 230px !important; margin-top: 10px; } .ph-chart ~ .ph-note { text-wrap: pretty; } }
   /* 小螢幕（320–350px）：四格排一列，左右鈕與內距收一點，年份才不會被箭頭蓋住 */
@@ -5207,7 +5209,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
   const missingOrders = orderInfos.filter((o) => o.missing).map((o) => labelOf(o.key));
   const missingOrdersText = !missingOrders.length
     ? ""
-    : `${missingOrders.length > 3 ? `有 ${missingOrders.length} 個通路` : missingOrders.join("、")}還沒填單數，沒算進來`.replace(/([A-Za-z])還/, "$1 還");
+    : "未填的通路沒算進來";
   // 有賣但一格都沒填：總單數、平均都算不出來，不要寫 0
   const ordersUnknown = totalOrdersAllChannels === 0 && missingOrders.length > 0;
   // 沒填的通路佔營收一成以上（2025 年度以前的 POS、網店），平均就不準了，寫「—」
@@ -5563,6 +5565,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
     return last ? <small>上次<i className="ph-m">賣</i> {last}日</small> : null;
   };
 
+  const rangeAllSkip = rangeSkipToday && rangeHasToday; // 比較和平均都不含今天：寫一次就好
   const renderPhone = () => {
     const running = _isRunningMonth(activeMonth);
     const past = paceInfo.status === "past";
@@ -5979,14 +5982,14 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                   {`⚠ ${rangeNote}${rangeYoY === null && rangeMoM === null ? "" : "，下面的百分比會偏低"}。`}
                 </p>
               )}
-              {phoneLine(`${effRangeStart}–${effRangeEnd} 日合計`, money(rangeTotals.total), rangeSkipToday && rangeHasToday ? `到昨天 ${money(rangeCmpTotal)}` : null)}
-              {phoneLine(rangeStats.lastYearWhole ? `比去年${activeMonth}整月` : "比去年同期", rangeYoY === null ? "—" : phonePct(rangeYoY), rangeStats.lastYear === null ? "去年沒有每日資料" : `去年 ${money(rangeStats.lastYear)}${rangeSkipToday ? "，不含今天" : ""}`, rangeYoY === null ? "" : rangeYoY >= 0 ? "up" : "down")}
-              {phoneLine(`比${rangeStats.prevMonthTab}${rangeStats.prevWhole ? "整月" : "同一段"}`, rangeMoM === null ? "—" : phonePct(rangeMoM), `${rangeStats.prevMonthTab} ${money(rangeStats.prevMonth)}${rangeSkipToday ? "，不含今天" : ""}`, rangeMoM === null ? "" : rangeMoM >= 0 ? "up" : "down")}
-              {phoneLine("平日平均", dayTypeStats.wdDays ? money(dayTypeStats.avgWeekday) : "—", `${dayTypeStats.wdDays} 天${rangeHasToday ? "，不含今天" : ""}`)}
+              {phoneLine(`${effRangeStart}–${effRangeEnd} 日合計`, money(rangeTotals.total), rangeAllSkip ? `下面都算到昨天 ${money(rangeCmpTotal)}` : null)}
+              {phoneLine(rangeStats.lastYearWhole ? `比去年${activeMonth}整月` : "比去年同期", rangeYoY === null ? "—" : phonePct(rangeYoY), rangeStats.lastYear === null ? "去年沒有每日資料" : `去年 ${money(rangeStats.lastYear)}${rangeSkipToday && !rangeAllSkip ? "，不含今天" : ""}`, rangeYoY === null ? "" : rangeYoY >= 0 ? "up" : "down")}
+              {phoneLine(`比${rangeStats.prevMonthTab}${rangeStats.prevWhole ? "整月" : "同一段"}`, rangeMoM === null ? "—" : phonePct(rangeMoM), `${rangeStats.prevMonthTab} ${money(rangeStats.prevMonth)}${rangeSkipToday && !rangeAllSkip ? "，不含今天" : ""}`, rangeMoM === null ? "" : rangeMoM >= 0 ? "up" : "down")}
+              {phoneLine("平日平均", dayTypeStats.wdDays ? money(dayTypeStats.avgWeekday) : "—", `${dayTypeStats.wdDays} 天${rangeHasToday && !rangeAllSkip ? "，不含今天" : ""}`)}
               {phoneLine(
                 "假日平均",
                 dayTypeStats.weDays ? money(dayTypeStats.avgWeekend) : "—",
-                `${dayTypeStats.weDays} 天${rangeHasToday ? "，不含今天" : ""}${dayTypeStats.diffPct !== null ? `，比平日 ${phonePct(dayTypeStats.diffPct, 0)}` : ""}`
+                `${dayTypeStats.weDays} 天${rangeHasToday && !rangeAllSkip ? "，不含今天" : ""}${dayTypeStats.diffPct !== null ? `，比平日 ${phonePct(dayTypeStats.diffPct, 0)}` : ""}`
               )}
               {holidayTableIncomplete(getCalendarYearMonth(activeYear, activeMonth).calendarYear) && (
                 <p className="ph-note">⚠ 這一年的假日表還沒補齊，平日／假日只供參考。</p>
@@ -6006,7 +6009,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               {phoneLine("蝦皮 ROAS", roasFmt(roasStats.shopee), `÷ 蝦皮廣告費，平常 ${ROAS_BENCHMARKS.shopee}x`, roasStats.shopee === null ? "" : roasStats.shopee >= ROAS_BENCHMARKS.shopee ? "up" : "down")}
               {Object.entries(roasStats.channelRoas)
                 .filter(([k]) => k !== "web" && k !== "shopee")
-                .map(([k, v]) => phoneLine(`${labelOf(k)} ROAS`, v > 0 ? roasFmt(v) : "還沒賣出", v > 0 ? "廣告費手動填，沒更新會偏高" : "有花廣告費，營收還是 0"))}
+                .map(([k, v]) => phoneLine(`${labelOf(k)} ROAS`, v > 0 ? roasFmt(v) : "還沒賣出", v > 0 ? "廣告費手動填，沒更新會偏高" : null))}
               {roasStats.unattributed > 0 && phoneLine("還沒歸類的廣告費", money(roasStats.unattributed), "還沒算進任何通路", "down")}
               <h3>
                 各平台花費
@@ -6087,8 +6090,8 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           annualTarget > 0 ? <>目標 {money(annualTarget)}{ytd > 0 && <i className="ph-w">{gapToAnnual > 0 ? `，還差 ${money(gapToAnnual)}` : "，已經超過"}</i>}</> : "還沒有營收資料",
           () => (
             <>
-              {phoneLine("年度目標", money(annualTarget), prevYearOpen ? "前一年度還沒過完，還會變" : "去年全年 ×（1＋成長率）")}
-              {annualTarget > 0 && phoneLine(gapToAnnual <= 0 ? "已超過年度目標" : <React.Fragment key="gap">離年度目標還差{needRestDays > 0 && <i className="ph-w">（含這 {needRestDays} 天）</i>}</React.Fragment>, money(Math.abs(gapToAnnual)), null, gapToAnnual <= 0 ? "up" : "")}
+              {/* 還差多少標題下面就有；最窄的手機標題排不下，才在這裡寫 */}
+              {annualTarget > 0 && (gapToAnnual <= 0 ? phoneLine("已超過年度目標", money(-gapToAnnual), null, "up") : <div className="ph-n">{phoneLine("離年度目標還差", money(gapToAnnual))}</div>)}
               {annualTarget > 0 && remainingCapacity > 0 &&
                 phoneLine(
                   lastFiscalMonth ? "每天還要做" : monthNeeds ? needLabel : "每個月還要做",
@@ -6114,7 +6117,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                   !projectionReady ? "" : projectedAnnual >= annualTarget ? "up" : "down"
                 )}
               <label className="ph-line ph-rate">
-                <span>目標成長率</span>
+                <span>目標成長率<small>去年全年 ×（1＋成長率）{prevYearOpen ? "；前一年度還沒過完，還會變" : ""}</small></span>
                 <input type="text" inputMode="decimal" value={targetGrowthRate} onChange={(e) => changeGrowthRate(e.target.value)} aria-label="目標成長率（百分比）" />
                 <b>%</b>
               </label>
@@ -6549,6 +6552,8 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           border: 1px solid var(--border); background: var(--bg-surface);
           border-radius: calc(12 * var(--u)); padding: calc(10 * var(--u)) calc(14 * var(--u)); min-width: 0;
         }
+        /* 只剩一格（年度目標上面大卡已經有）：名稱在左、金額在右，一行就好 */
+        .exec-mini-stat:only-child { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 8px; }
         .exec-mini-label {
           font-family: 'Noto Sans TC', -apple-system, sans-serif;
           font-size: max(12px, calc(15 * var(--t))); font-weight: 700; color: var(--text-dim);
@@ -6691,14 +6696,6 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
         .pie-layout > .pie-wrap { align-self: center; }
         .rank-item { flex: 1 1 auto; max-height: calc(120 * var(--u)); }
         .rank-left { display: flex; align-items: center; gap: calc(10 * var(--u)); min-width: 0; }
-        .rank-num {
-          width: calc(34 * var(--u)); height: calc(34 * var(--u)); border-radius: calc(8 * var(--u));
-          background: var(--bg-deep);
-          display: flex; align-items: center; justify-content: center;
-          font-family: 'Noto Sans TC', sans-serif;
-          color: var(--gold-dim); font-size: max(12px, calc(15 * var(--t))); font-weight: 700;
-          border: 1px solid var(--border); flex: 0 0 auto;
-        }
         .dot { width: calc(12 * var(--u)); height: calc(12 * var(--u)); border-radius: calc(4 * var(--u)); display: inline-block; flex: 0 0 auto; }
         .rank-name { font-weight: 700; font-size: max(12px, calc(18 * var(--t))); }
         .rank-right { text-align: right; }
@@ -7152,13 +7149,8 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           border-radius: calc(10 * var(--u));
           pointer-events: none;
         }
-        .tfoot-total-label {
-          font-family: 'Noto Sans TC', -apple-system, sans-serif;
-          font-size: max(12px, calc(15 * var(--t))); text-transform: none;
-          letter-spacing: 0; color: var(--gold-dim);
-          font-weight: 700; margin-bottom: 3px;
-        }
         .tfoot-total-value {
+          padding: calc((max(12px, calc(15 * var(--t))) * 1.4 + 3px) / 2) 0;
           font-family: 'Noto Sans TC', sans-serif;
           font-size: max(12px, calc(23 * var(--t))); font-weight: 700;
           color: var(--gold); letter-spacing: 0;
@@ -7409,7 +7401,6 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
         [data-theme="light"] .input { background: var(--bg-surface); }
         [data-theme="light"] .table-wrap { background: var(--bg-surface); }
         [data-theme="light"] .stat-box { background: var(--bg-elevated); }
-        [data-theme="light"] .rank-num { background: var(--bg-elevated); }
         [data-theme="light"] .progress { background: var(--bg-elevated); }
         [data-theme="light"] tbody tr.row-today .sticky-left { background: var(--row-today-bg); }
         /* 角落表頭底色需與表頭列一致（淺色 .sticky-left 覆寫會造成白色接縫） */
@@ -7529,7 +7520,6 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           thead th.th-subtotal, .subtotal, .tfoot-right.upgraded.grand-total { padding-right: calc(12 * var(--u)); }
           /* 還沒有數字的月份這格只剩「0」，沒有下限的話「合計」兩個字會被擠成直的 */
           .tfoot-right.upgraded.grand-total { min-width: calc(120 * var(--u)); padding-left: 5px; }
-          .tfoot-total-label { white-space: nowrap; }
           /* 九個通路以上（2026 年 5 月）：每欄左右各再收一點，小計才放得下 */
           .kpi-yet { font-feature-settings: "halt" 1; margin-left: 2px; }
           /* 按 Tab 換格時，要讓開左邊的日期格（約 135px）與右邊的小計格（約 101px） */
@@ -7539,7 +7529,6 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           .many tfoot td { padding-right: calc(7 * var(--u)); }
           .weekday-badge { margin-left: 4px; }
           .anomaly-badge { margin-left: 4px; padding: 1px 4px; gap: 2px; }
-          thead .auto-chip { margin-left: 3px; padding: 0 4px; }
           /* 十二個月份鈕＋搜尋日期要同一行 */
           .toolbar { gap: 6px; }
           .toolbar-left { gap: 4px; }
@@ -7606,10 +7595,6 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
              搜尋日期）。!important 是必要的：其中兩排的 display:flex 寫在 inline style，
              不加就蓋不掉、規則會靜默失效 */
           .desk-only { display: none !important; }
-          /* 表頭的「自動」小標在手機吃掉整整一欄的寬度（同樣的資訊在廣告面板還看得到），
-             拿掉之後同一個螢幕能多看到一個通路 */
-          thead .auto-chip { display: none; }
-          .tfoot-total-label { display: none; }
           /* 每一欄的寬度其實是被頁尾那排大字撐開的（tfoot td 內距 14px＋大字級），
              不是內文——縮頁尾就等於縮整張表 */
           tfoot td { padding: 8px 4px; }
@@ -7725,7 +7710,6 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
             flex-direction: column; align-items: stretch;
             padding: 9px 10px; gap: 5px;
           }
-          .rank-num { width: 20px; height: 20px; font-size: 10px; border-radius: 6px; }
           .rank-left { gap: 6px; }
           .rank-label { min-width: 0; }
           .rank-name {
@@ -7950,7 +7934,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               }
             />
             <KPICard
-              title={`${activeMonth} 當月營收`}
+              title={`${activeMonth}營收`}
               helper={
                 _isRunningMonth(activeMonth)
                   ? recentDaysText.replace(/^含今天 [^，]+/, isDense ? "$&（先不比）" : "$&（還沒過完，先不比）") || runningUpTo
@@ -8122,7 +8106,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     <div className="stat-soft">
                       <div className="stat-label">
                         <Target size={14} />
-                        {activeMonth} 月底預估
+                        月底預估
                       </div>
                       <div
                         className="stat-value"
@@ -8170,7 +8154,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     <div className="stat-note">
                       {!paceInfo.hasTarget
                         ? noTargetText
-                        : `${activeMonth}目標 ${money(currentTarget)}`}
+                        : `目標 ${money(currentTarget)}`}
                     </div>
                   </div>
                 </div>
@@ -8223,21 +8207,14 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     </div>
                   </div>
                   <div className="exec-hero-grid">
-                    <div className="exec-mini-stat">
-                      <div className="exec-mini-label">{yearDone || annualPair ? "年度目標" : gapToAnnual <= 0 && annualTarget > 0 ? "超過年度目標" : "離年度目標還差"}</div>
-                      <div
-                        className="exec-mini-value"
-                        style={
-                          gapToAnnual <= 0 && !yearDone && !annualPair ? { color: "var(--green)" } : {}
-                        }
-                      >
-                        {yearDone || annualPair
-                          ? money(annualTarget)
-                          : gapToAnnual <= 0
-                          ? money(-gapToAnnual)
-                          : money(gapToAnnual)}
+                    {!yearDone && !annualPair && (
+                      <div className="exec-mini-stat">
+                        <div className="exec-mini-label">{gapToAnnual <= 0 && annualTarget > 0 ? "超過年度目標" : "離年度目標還差"}</div>
+                        <div className="exec-mini-value" style={gapToAnnual <= 0 ? { color: "var(--green)" } : {}}>
+                          {money(Math.abs(gapToAnnual))}
+                        </div>
                       </div>
-                    </div>
+                    )}
                     <div className="exec-mini-stat">
                       <div className="exec-mini-label">{yearDone ? "全年" : "預估全年"}</div>
                       <div
@@ -8385,12 +8362,12 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                 title="營收結構"
                 desc={
                   chanCmpNote
-                    ? `${activeMonth}各通路做多少、佔幾成（含今天）；比去年只算${cmpUpTo}`
+                    ? `${activeMonth}含今天，比去年算${cmpUpTo}`
                     : donutData.some((d) => channelYoY(d.key, d.value) !== undefined)
-                    ? `${activeMonth}各通路做多少、佔幾成、比去年${viewPeriod.whole ? "同月" : "同一段日子"}多或少`
-                    : `${activeMonth}各通路做多少、佔幾成${
+                    ? `${activeMonth}，比去年${viewPeriod.whole ? "同月" : "同一段日子"}`
+                    : `${activeMonth}${
                         viewPeriod.running && currentRevenue > 0
-                          ? `；滿 ${MONTH_PROJECTION_MIN_DAYS} 天後會多一欄跟去年比`
+                          ? `，滿 ${MONTH_PROJECTION_MIN_DAYS} 天後會多一欄跟去年比`
                           : ""
                       }`
                 }
@@ -8459,10 +8436,9 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                         : "網店、POS、蝦皮和廣告費每天早上 07:30 會自動寫入昨天的數字，進來後這裡會排出各通路做多少、佔幾成。"}
                     </div>
                   )}
-                  {donutData.map((item, i) => (
+                  {donutData.map((item) => (
                     <div key={item.key} className={`rank-item${ring.smallKeys.includes(item.key) ? " is-small" : ""}`}>
                       <div className="rank-left">
-                        <div className="rank-num">#{i + 1}</div>
                         <div
                           className="rank-label"
                           style={{
@@ -8625,18 +8601,11 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       <div key={key} className="cost-item">
                         <div className="cost-head">
                           <div>
-                            <div className="cost-title">
+                            <div className="cost-title" title={AUTO_AD_KEYS.includes(key) ? "每天早上 07:30 自動更新，從 1 號累計到昨天" : undefined}>
                               {labelOf(key)}
-                              <span
-                                className="auto-chip"
-                                title={
-                                  AUTO_AD_KEYS.includes(key)
-                                    ? "每天早上 07:30 自動更新，從 1 號累計到昨天"
-                                    : "自己打的，在下面「填廣告費」改"
-                                }
-                              >
-                                {AUTO_AD_KEYS.includes(key) ? "自動" : "手填"}
-                              </span>
+                              {!AUTO_AD_KEYS.includes(key) && (
+                                <span className="auto-chip" title="自己打的，在下面「填廣告費」改">手填</span>
+                              )}
                             </div>
                             <div className="cost-sub">
                               {(() => {
@@ -8701,7 +8670,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                   <h2>每日營收與支出管理</h2>
                 </div>
                 <div className="big-header-note">
-                  灰底自動抓、白底自己打；空白＝那天沒賣，不用打 0
+                  {theme === "dark" ? "沒框線的自動抓、有框線的自己打" : "米色自動抓、白色自己打"}；空白＝那天沒賣，不用打 0
                 </div>
               </div>
               <div className="big-header-right">
@@ -8783,7 +8752,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     <div className="sidebar-title">
                       <Megaphone size={14} color="var(--gold-dim)" />
                       填廣告費
-                      <small>{monthUpTo}</small>
+                      {!adSpendEntries.some(([key]) => AUTO_AD_KEYS.includes(key)) && <small>{monthUpTo}</small>}
                     </div>
                   </div>
                   {adSpendEntries.some(([key]) => AUTO_AD_KEYS.includes(key)) && (
@@ -8880,24 +8849,11 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       );
                       return (
                         <div key={o.key} className="order-row">
-                          <div className="channel-name">
+                          <div
+                            className="channel-name"
+                            title={AUTO_REV_KEYS.includes(o.key) ? "單數每天早上 07:30 自動更新，從 1 號累計到昨天" : undefined}
+                          >
                             {labelOf(o.key)}
-                            {(o.key === "web" || o.key === "pos") && (
-                              <span
-                                className="auto-chip"
-                                title="單數每天早上 07:30 自動更新，從 1 號累計到昨天"
-                              >
-                                自動
-                              </span>
-                            )}
-                            {o.key === "shopee" && (
-                              <span
-                                className="auto-chip"
-                                title="單數每天早上 07:30 自動更新，從 1 號累計到昨天"
-                              >
-                                自動
-                              </span>
-                            )}
                           </div>
                           <div>
                             <input
@@ -9330,24 +9286,9 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                             <th
                               key={ch.key}
                               scope="col"
+                              title={`每天早上 07:30 自動寫入昨天的數字，並更正近 ${ch.key === "shopee" ? "2 個月" : "14 天"}；手動改的隔天會被換掉`}
                             >
                               {ch.label}
-                              {(ch.key === "web" || ch.key === "pos") && (
-                                <span
-                                  className="auto-chip"
-                                  title="每天早上 07:30 自動寫入昨天的數字，並更正近 14 天；手動改的隔天會被換掉"
-                                >
-                                  自動
-                                </span>
-                              )}
-                              {ch.key === "shopee" && (
-                                <span
-                                  className="auto-chip"
-                                  title="每天早上 07:30 自動寫入昨天的數字，並更正近 2 個月；手動改的隔天會被換掉"
-                                >
-                                  自動
-                                </span>
-                              )}
                               <small className="th-sub">{lastFilledDay[ch.key] ? `到 ${lastFilledDay[ch.key]}日` : ""}</small>
                             </th>
                           ))}
@@ -9528,9 +9469,6 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                             </td>
                           ))}
                           <td className="tfoot-right upgraded grand-total">
-                            <div className="tfoot-total-label">
-                              合計
-                            </div>
                             <div className="tfoot-total-value">
                               {num(displayTotals.total)}
                             </div>
@@ -9558,7 +9496,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       : "打完自動存"}
                   </span>
                   {runningMonthTab === activeMonth && (
-                    <span>今天的 POS、網店、蝦皮先自己打，明天早上換成正式數字</span>
+                    <span>POS、網店、蝦皮明天早上換成正式數字</span>
                   )}
                   <span>Tab 往右、Enter 往下、Ctrl+Z 復原，可以從 Excel 整塊貼上</span>
                 </div>
