@@ -1932,7 +1932,8 @@ const PHONE_CSS = `
   .ph-day-top b { min-width: 1.35em; font-size: 19px; font-weight: 800; }
   .ph-day-top em { font-style: normal; font-size: 16px; color: var(--text-secondary); }
   .ph-day-top em.off { color: var(--warn); }
-  .ph-day-top strong { margin-left: auto; font-size: 19px; font-weight: 700; }
+  .ph-day-top strong { margin-left: auto; font-size: 19px; font-weight: 700; white-space: nowrap; }
+  .ph-day-top strong small { margin-right: 6px; font-size: 14px; font-weight: 500; color: var(--text-secondary); }
   .ph-tag { padding: 1px 8px; border-radius: 8px; background: var(--bg-elevated); color: var(--text-primary); font-style: normal; font-size: 14px; font-weight: 700; white-space: nowrap; }
   .ph-day.today .ph-tag:not(.low, .spike, .zero) { background: var(--gold); color: var(--on-gold); }
   .ph-tag.low { background: var(--red-dim); color: var(--red); }
@@ -2013,6 +2014,9 @@ const PHONE_CSS = `
   .ph-form-nav .ph-btn { padding: 8px 4px; }
   .ph-btn:disabled { opacity: .4; cursor: default; }
   .ph-note.ph-w { font-size: clamp(14.5px, 4.1vw, 16px); }
+  .ph-day-top i i, .ph-form small i { font-style: normal; }
+  @media (max-width: 374px) { .ph-m { display: none; } }
+  @media (max-width: 350px) { .ph-day-top .ph-tag:is(.low, .spike) ~ strong small { display: none; } .ph-day .ph-form label:not(.auto) span { font-size: 15px; } .ph-day .ph-form small { margin-left: 2px; font-size: 12.5px; } }
   @media (max-width: 350px) { .ph-w { display: none; } .ph h1 { font-size: 20px; } .ph-brief { line-height: 1.4; } }
   @media (max-width: 389px) { .ph .ph-chart { max-height: 230px !important; margin-top: 10px; } .ph-chart ~ .ph-note { text-wrap: pretty; } }
   /* 小螢幕（320–350px）：四格排一列，左右鈕與內距收一點，年份才不會被箭頭蓋住 */
@@ -5551,6 +5555,14 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
     return v >= 1000000 ? `${(v / 10000).toFixed(1)}萬` : num(v);
   };
 
+  // 打開某一天時，小通路旁邊寫這天之前最近一次有賣是哪天，分得出是沒賣還是忘了打；整個月都沒賣寫「本月沒有」（跟電腦版欄名下面同一個意思）
+  const phoneLastSold = (k, day) => {
+    const sold = monthData.rows.filter((r) => r.day <= daysInMonth && n(r[k]) !== 0).map((r) => r.day);
+    if (!sold.length) return <small>本月沒有</small>;
+    const last = Math.max(0, ...sold.filter((d) => d < day));
+    return last ? <small>上次<i className="ph-m">賣</i> {last}日</small> : null;
+  };
+
   const renderPhone = () => {
     const running = _isRunningMonth(activeMonth);
     const past = paceInfo.status === "past";
@@ -5799,13 +5811,13 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                   <span className="ph-day-top">
                     <b>{row.day}</b>
                     <em className={isOff ? "off" : ""}>{WEEKDAY_NAMES[wd]}{holiday ? "·假" : ""}</em>
-                    {isToday && <i className="ph-tag">今天</i>}
+                    {isToday && <i className="ph-tag">今天<i className="ph-w">自己打</i></i>}
                     {flag && (
                       <i className={`ph-tag ${flag}`}>
                         {flag === "spike" ? "▲ 異常高" : flag === "low" ? "▼ 異常低" : "○ 無營收"}
                       </i>
                     )}
-                    <strong>{total > 0 ? num(total) : isToday ? "點這裡打" : "—"}</strong>
+                    <strong>{total > 0 ? <><small>合計</small>{num(total)}</> : isToday ? "點這裡打" : "—"}</strong>
                     <ChevronDown size={20} className="ph-chev" />
                   </span>
                   {!open && (
@@ -5826,7 +5838,11 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                         <label key={k} className={isAuto(k) ? `auto${isAuto(cells[i - 1]) ? "" : " first"}` : undefined}>
                           <span>
                             {labelOf(k)}
-                            {AUTO_REV_KEYS.includes(k) && <small>自動</small>}
+                            {AUTO_REV_KEYS.includes(k) ? (
+                              <small>{isToday ? "先自己打" : "自動"}</small>
+                            ) : (
+                              phoneLastSold(k, row.day)
+                            )}
                           </span>
                           <input
                             type="text"
