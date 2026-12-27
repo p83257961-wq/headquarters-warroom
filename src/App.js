@@ -1899,9 +1899,6 @@ const PHONE_CSS = `
   .ph-goal b { font-size: 18px; }
   .ph-goal span { font-size: 16px; color: var(--text-secondary); }
   /* 文字前面的小紅線＝下面橫條上那條紅線的說明 */
-  .ph-goal span.pair::before { display: none; }
-  .ph-goal span em { font-style: normal; }
-  .ph-goal span em::after { content: ""; display: inline-block; width: 3px; height: 14px; margin: 0 6px 0 12px; border-radius: 2px; background: var(--red); vertical-align: -2px; }
   .ph-goal span::before { content: ""; display: inline-block; width: 3px; height: 14px; margin-right: 6px; border-radius: 2px; background: var(--red); vertical-align: -2px; }
   .ph-bar { position: relative; height: 12px; margin-top: 6px; border-radius: 99px; background: var(--bg-elevated); }
   .ph-bar i { display: block; height: 100%; border-radius: 99px; background: var(--gold); }
@@ -2220,6 +2217,7 @@ function KPICard({
   muted,
   variant = "default",
   pill,
+  aside,
   why,
   bar,
   foot,
@@ -2250,7 +2248,7 @@ function KPICard({
         {pill && <span className={`exec-pill ${pill.tone}`}>{pill.text}</span>}
       </div>
       <div className={`kpi-delta ${muted ? "muted" : tone}`}>
-        {delta}
+        {aside ? <span>{delta}<small>{aside}</small></span> : delta}
         {why && <span className="kpi-why">{why}</span>}
       </div>
       {/* 這一行三張卡都留著，換月份、換年度時下面才不會跳 */}
@@ -2261,9 +2259,8 @@ function KPICard({
             {bar.label && <b>{bar.label}</b>}
             <div className="kpi-track">
               <i style={{ width: `${Math.max(0, Math.min(bar.pct, 100))}%` }} />
-              {bar.due != null && <u style={{ left: `${Math.min(bar.due, 100)}%` }} />}
+              {bar.due != null && <u style={{ left: `min(${bar.due}%, calc(100% - 2px))` }} />}
             </div>
-            {bar.pre && <em>{bar.pre}</em>}
             {bar.note && <span>{bar.note}</span>}
           </>
         )}
@@ -3697,16 +3694,16 @@ function Dashboard() {
   // 各通路跟去年比（營收結構那格用）：進行中的月份比去年同一段日子，其他月份整月比整月，
   // 跟「當月營收」卡片同一個算法。去年沒有這個通路就不給數字
   // 回傳 undefined＝這時候不比、null＝去年這個月沒賣、"later"＝去年有賣但不在這幾天、數字＝百分比
-  const channelYoY = (key, value) => {
+  const channelYoY = (key, value, p = viewPeriod) => {
     const prevYearKey = String(Number(activeYear) - 1);
     const prev = allYears[prevYearKey]?.[activeMonth];
     if (!prev || !monthHasData(prev)) return undefined;
     // 月初頭幾天各通路一天多一單就差好幾倍，跟月底預估同一個門檻：滿 5 天才比
-    if (viewCmp.running && viewCmp.daysOf(key).length < MONTH_PROJECTION_MIN_DAYS)
+    if (p.running && p.daysOf(key).length < MONTH_PROJECTION_MIN_DAYS)
       return undefined;
-    const ly = lastYearSame(activeMonth, viewCmp, key);
+    const ly = lastYearSame(activeMonth, p, key);
     // 取整數才回傳：畫面寫 0% 就不會是紅字，也不會印出「-0%」
-    if (ly > 0) return Math.round(((value - viewCmp.partial(key) - ly) / ly) * 100) || 0;
+    if (ly > 0) return Math.round(((value - p.partial(key) - ly) / ly) * 100) || 0;
     return sumMonthRange(prev, 1, getDaysInMonth(prevYearKey, activeMonth), key) > 0
       ? "later"
       : null;
@@ -3718,8 +3715,8 @@ function Dashboard() {
       .map((k) => {
         const pct = channelYoY(k, totals[k] || 0);
         if (typeof pct !== "number" || pct >= 0) return null;
-        const ly = lastYearSame(activeMonth, viewCmp, k);
-        return { k, pct, short: ly - ((totals[k] || 0) - viewCmp.partial(k)) };
+        const ly = lastYearSame(activeMonth, viewPeriod, k);
+        return { k, pct, short: ly - ((totals[k] || 0) - viewPeriod.partial(k)) };
       })
       .filter(Boolean)
       .sort((a, b) => b.short - a.short);
@@ -3845,7 +3842,7 @@ function Dashboard() {
   // 就算今天已經手打了數字，中間缺的那幾天一樣要扣掉。
   // 哪一支沒來就只扣那一支管的通路：只有蝦皮沒來時，那天的網店／POS 照算——
   // 整天丟掉的話，剛好碰到大單的日子，同期比會差十幾個百分點（2026-12-22 用 484 天回放過）
-  // lastDay：只看到那一天為止（跟去年比、月底預估、平均用，今天還沒過完不能當一整天）
+  // lastDay：只看到那一天為止（月底預估、平均用，今天還沒過完不能當一整天）
   const periodOf = (monthTab, lastDay) => {
     const running = monthTab === runningMonthTab;
     const dim = getDaysInMonth(activeYear, monthTab);
@@ -3925,17 +3922,15 @@ function Dashboard() {
     const full = key ? 0 : chartData.find((i) => i.month === monthTab)?.lastYear || 0;
     return Math.round((full * p.days.length) / p.dim);
   };
-  // 拿來跟去年比、推月底的日子：沒過完的月份只算到昨天。今天才打到一半，拿去比去年一整天，
-  // 12/24 傍晚會從 -12.7% 變成 -15.1%（2026-12-25 老闆點頭改）。大數字照舊含今天
-  const cmpPeriodOf = (monthTab) =>
-    monthTab === runningMonthTab ? periodOf(monthTab, _today.getDate() - 1) : periodOf(monthTab);
-  const runningPeriod = runningMonthTab ? cmpPeriodOf(runningMonthTab) : null;
+  // 跟去年比：今天打了數字就把今天算進去，跟去年同一天比（2026-12-27 老闆：「今天自己打的時候沒辦法比較去年同期」；
+  // 12-25 改成只到昨天的那版收回）。白天才打到一半時百分比會偏低，旁邊多寫「到昨天 -12.7%」。
+  // 推月底、推全年、平均一天多少，照舊只算到昨天：用 runningPeriod
+  const runningPeriod = runningMonthTab ? periodOf(runningMonthTab, _today.getDate() - 1) : null;
   // 有數字的天數（配速的「目前每天」、滿 5 天門檻、累計幾天都用它）
   const runningElapsed = runningPeriod ? runningPeriod.days.length : 0;
   // 「滿 5 天才預估」看網店／POS 有幾天數字，只有蝦皮的日子不能拿來推整個月
   const runningCoreDays = runningPeriod ? runningPeriod.coreDays : 0;
   const viewPeriod = periodOf(activeMonth);
-  const viewCmp = cmpPeriodOf(activeMonth);
   const viewMissing = viewPeriod.missing;
   const viewMissingKey = viewMissing.join(",");
   const viewLastDay = viewPeriod.days[viewPeriod.days.length - 1] || 0;
@@ -3970,7 +3965,13 @@ function Dashboard() {
     };
     const t = sumOf(todayDay);
     const y = sumOf(todayDay - 1);
-    return [t > 0 ? `含今天 ${money(t)}` : "", y > 0 ? `昨天 ${money(y)}` : ""].filter(Boolean).join("，");
+    // 去年今天做多少放在旁邊，今天打完馬上看得出差多少；去年沒有每日資料、或那天沒做生意就不寫
+    const prev = allYears[String(Number(activeYear) - 1)]?.[activeMonth];
+    const lt = prev ? sumMonthRange(prev, todayDay, todayDay) : 0;
+    return [
+      t > 0 ? `含今天 ${money(t)}${lt > 0 ? `（去年今天 ${money(lt)}）` : ""}` : "",
+      y > 0 ? `昨天 ${money(y)}` : "",
+    ].filter(Boolean).join("，");
   })();
   // 剛過完的月份，最後幾天可能還沒進來（1 號早上 07:30 前、或那天更新沒跑成）：
   // 不能寫「整個月」。整個月都齊了＝null
@@ -3993,12 +3994,10 @@ function Dashboard() {
   const effectiveMonthsUsed =
     completedMonthsCount + (runningHasActual ? runningFrac : 0);
 
-  // 去年同期（精確口徑）：整月都齊的月份比整月，其他月份只比「數字有進來、而且過完的那幾天」
+  // 去年同期（精確口徑）：整月都齊的月份比整月，其他月份只比「數字有進來的那幾天」
   const periods = Object.fromEntries(
-    monthsWithActual.map((i) => [i.month, cmpPeriodOf(i.month)])
+    monthsWithActual.map((i) => [i.month, periodOf(i.month)])
   );
-  const lastYearSamePeriodOfRunning = () =>
-    runningPeriod ? lastYearSame(runningMonthTab, runningPeriod) : 0;
   const ytdLastYear = monthsWithActual.reduce(
     (s, i) => s + lastYearSame(i.month, periods[i.month]),
     0
@@ -4009,7 +4008,19 @@ function Dashboard() {
     0
   );
   const ytdYoY = ytdLastYear ? round1(((ytdCmp - ytdLastYear) / ytdLastYear) * 100) : 0;
-  const revenueCmp = currentRevenue - viewCmp.partial();
+  const revenueCmp = currentRevenue - viewPeriod.partial();
+  // 推月底、推全年用的（只到昨天）：本月到昨天做多少、去年同一段做多少，和年度累計
+  const runningActual = runningMonthTab
+    ? chartData.find((i) => i.month === runningMonthTab)?.actual || 0
+    : 0;
+  const doneCmp = runningHasActual ? runningActual - runningPeriod.partial() : 0;
+  const doneLastYear = runningHasActual ? lastYearSame(runningMonthTab, runningPeriod) : 0;
+  const ytdDone = runningHasActual
+    ? ytdCmp - (runningActual - periods[runningMonthTab].partial()) + doneCmp
+    : ytdCmp;
+  const ytdDoneLastYear = runningHasActual
+    ? ytdLastYear - lastYearSame(runningMonthTab, periods[runningMonthTab]) + doneLastYear
+    : ytdLastYear;
 
   // 本月預估落點（進行中月份）：本月至昨日實績 ÷ 去年同日區間佔全月比重（季節加權），
   // 去年無日資料時退回線性推算——月底「需日均」達不到時，老闆真正要的是這個數字。
@@ -4020,8 +4031,7 @@ function Dashboard() {
     const row = chartData.find((i) => i.month === runningMonthTab);
     if (runningCoreDays < MONTH_PROJECTION_MIN_DAYS || !row?.actual) return null;
     const done = row.actual;
-    const doneCmp = done - runningPeriod.partial();
-    const sp = lastYearSamePeriodOfRunning();
+    const sp = doneLastYear;
     const fullLY = row.lastYear || 0;
     // 去年同期佔比 <5% 屬病態基期（去年頭幾天近零），退回線性推算避免爆值
     // 不會比已經做到的還少
@@ -4032,7 +4042,7 @@ function Dashboard() {
   const monthProjection = _isRunningMonth(activeMonth) ? runningProjection : null;
   // 到昨天為止平均一天做多少：讓「每天還要做」有對照，一眼看出可不可及。
   // 今天還沒過完，不算進去——跟表格上面的平日平均、假日平均同一個算法（2026-12-25 老闆點頭）
-  const avgPeriod = _isRunningMonth(activeMonth) ? viewCmp : null;
+  const avgPeriod = _isRunningMonth(activeMonth) ? runningPeriod : null;
   const currentDailyAvg = avgPeriod?.days.length
     ? Math.round(
         avgPeriod.uneven
@@ -4050,7 +4060,7 @@ function Dashboard() {
     : !avgPeriod.uneven && avgPeriod.missing[0] > avgLast
     ? `到 ${avgLast}日平均`
     : "平均";
-  // 跟去年比到哪一天：平常是昨天；更新還沒進來就照實寫到幾號
+  // 「到昨天」：更新還沒進來就照實寫到幾號
   const cmpLast = runningPeriod?.days[runningPeriod.days.length - 1];
   const cmpUpTo =
     runningPeriod && !runningPeriod.uneven && runningPeriod.missing[0] > cmpLast
@@ -4090,12 +4100,21 @@ function Dashboard() {
       })
   );
 
-  // 當月 YoY：進行中月份比「去年同日區間（至昨日）」——與年度同期口徑一致，
+  // 當月 YoY：進行中月份比「去年同日區間」（今天打了就到今天）——與年度同期口徑一致，
   // 不再拿部分月比去年整月（那會讓每月前三週天天亮假紅字）；其他月份維持整月對整月
-  const monthYoyBase = lastYearSame(activeMonth, viewCmp);
+  const monthYoyBase = lastYearSame(activeMonth, viewPeriod);
   const yoy = monthYoyBase
     ? round1(((revenueCmp - monthYoyBase) / monthYoyBase) * 100)
     : 0;
+  // 今天打了數字時，旁邊多寫「到昨天 -12.7%」：白天才打到一半，看得出是今天拉低的。寫出來一樣就不多寫
+  const yoyDone =
+    _isRunningMonth(activeMonth) && todayHasData && !viewPeriod.uneven && doneCmp > 0 && doneLastYear > 0
+      ? round1(((doneCmp - doneLastYear) / doneLastYear) * 100)
+      : null;
+  const yoyAside =
+    yoyDone === null || !monthYoyBase || yoyDone.toFixed(1) === yoy.toFixed(1)
+      ? ""
+      : `${cmpUpTo} ${yoyDone >= 0 ? "+" : ""}${yoyDone.toFixed(1)}%`;
   // 本月狀況：跟年度用同一把尺＝做到「同期目標」的幾成。到了＝正常、差不到一成＝小幅落後、差一成以上＝需注意。
   // 從第 1 天就顯示、旁邊固定放同期比較（老闆 2026-09-02）。分界 2026-12-24 用 2025-04～2026-11
   // 第 5 天起共 529 天回測：原本少兩成才提醒，真的落後的月份只有 29% 的日子有提醒；少一成就提醒是 68%
@@ -4130,17 +4149,6 @@ function Dashboard() {
         )
       : null;
   const yoyWord = viewPeriod.whole ? "同月" : "同期";
-  // 今天已經打了數字：「達成幾 %」含今天，去年那條紅線只到昨天，旁邊多寫今年到昨天是幾 %
-  // （2026-12-25 老闆點頭改）。兩個 % 寫出來一樣就不多寫
-  const achieveCmp =
-    _isRunningMonth(activeMonth) && todayHasData && !viewCmp.uneven && monthDuePct !== null &&
-    ((revenueCmp / currentTarget) * 100).toFixed(0) !== achieveRate.toFixed(0)
-      ? `${cmpUpTo} ${((revenueCmp / currentTarget) * 100).toFixed(0)}%`
-      : "";
-  // 各通路那塊：金額含今天、比去年不含，有寫百分比的時候才講
-  const chanCmpNote =
-    _isRunningMonth(activeMonth) && todayHasData &&
-    currentChannels.some((k) => (totals[k] || 0) > 0 && channelYoY(k, totals[k]) !== undefined);
   const annualTarget = chartData.reduce((s, i) => s + i.target, 0);
   // 同期目標（僅已有實績月份的目標加總）→ 用來判斷 AHEAD / ON TRACK / BEHIND
   // 同期目標：過去月份計整月、進行中月份依時間進度折算——
@@ -4162,8 +4170,8 @@ function Dashboard() {
   const paceRate = paceRaw < 100 ? Math.min(99, Math.round(paceRaw)) : Math.round(paceRaw);
   // 年度狀態：沒有目標、或一天完整的數字都還沒進來時，不判超前或落後
   const annualDuePct =
-    ytdTarget > 0 && annualTarget > 0 && ytdTarget < annualTarget
-      ? (ytdTarget / annualTarget) * 100
+    ytdTarget > 0 && annualTarget > 0 && (ytdTarget < annualTarget || runningMonthTab)
+      ? Math.min((ytdTarget / annualTarget) * 100, 100)
       : null;
   const paceState =
     ytd === 0
@@ -4175,7 +4183,7 @@ function Dashboard() {
       : paceRate >= 90
       ? { text: "小幅落後", pill: "warn", ph: "warn" }
       : { text: "落後", pill: "bad", ph: "bad" };
-  // 年度預估：優先以「去年同期（到今天）佔全年比重」加權，反映季節性
+  // 年度預估：優先以「去年同期（到昨天）佔全年比重」加權，反映季節性
   // 且不受月初部分資料污染；去年無資料時退回月均（本月按進度折算）×12
   const fullLastYear = chartData.reduce((s, i) => s + (i.lastYear || 0), 0);
   // 新年度頭幾天只有一兩天的數字，拿去推全年會跳到上億或腰斬（4/1 只佔去年全年千分之一）：
@@ -4184,10 +4192,10 @@ function Dashboard() {
     completedMonthsCount > 0 || runningCoreDays >= MONTH_PROJECTION_MIN_DAYS;
   const projectedAnnual = !projectionReady
     ? 0
-    : ytdLastYear > 0 && fullLastYear > 0
-      ? Math.max(Math.round(ytdCmp / (ytdLastYear / fullLastYear)), ytd)
+    : ytdDoneLastYear > 0 && fullLastYear > 0
+      ? Math.max(Math.round(ytdDone / (ytdDoneLastYear / fullLastYear)), ytd)
       : effectiveMonthsUsed > 0
-      ? Math.max(Math.round((ytdCmp / effectiveMonthsUsed) * 12), ytd)
+      ? Math.max(Math.round((ytdDone / effectiveMonthsUsed) * 12), ytd)
       : 0;
   const annualRate = annualTarget ? (ytd / annualTarget) * 100 : 0;
   const gapToTarget = currentRevenue - currentTarget;
@@ -4222,20 +4230,20 @@ function Dashboard() {
       ? Math.max(0, Math.ceil(gapToAnnual / runningRemainDays))
       : 0;
   const avgMonthly =
-    effectiveMonthsUsed > 0 ? Math.round(ytdCmp / effectiveMonthsUsed) : 0;
+    effectiveMonthsUsed > 0 ? Math.round(ytdDone / effectiveMonthsUsed) : 0;
   // 正在看還沒開始的年度：目標＝前一年度的營收，前一年度還沒過完就會繼續變
   const prevYearOpen =
     Number(activeYear) > (_today.getMonth() >= 3 ? _today.getFullYear() : _today.getFullYear() - 1);
   const noTargetText = prevYearOpen
     ? "前一年這個月還沒過完，目標還沒出來"
     : "去年這個月沒有資料，算不出目標";
-  const usedSeasonalProjection = ytdLastYear > 0 && fullLastYear > 0;
+  const usedSeasonalProjection = ytdDoneLastYear > 0 && fullLastYear > 0;
   // 沒有百分比可以給時要說的原因：去年真的沒資料，跟「今年的還沒進來」是兩回事
   const noCompareText = (lastYearFull, running) =>
     !(lastYearFull > 0)
       ? "去年沒有資料可以比"
       : running && todayHasData && _today.getDate() === 1
-      ? "今天還沒過完，明天開始比"
+      ? "去年這天沒有營收可以比"
       : "數字還沒進來，先不比";
   // 12 個月都過完了：不能再說「預估」
   const yearDone =
@@ -4283,7 +4291,7 @@ function Dashboard() {
           ...(runningRow && !runningProjection
             ? [{
                 month: runningRow.month,
-                need: runningRow.actual + (runningRow.lastYear - lastYearSamePeriodOfRunning()) * needTimes,
+                need: runningRow.actual + (runningRow.lastYear - lastYearSame(runningRow.month, periods[runningRow.month] || periodOf(runningRow.month))) * needTimes,
               }]
             : []),
           ...aheadMonths.map((i) => ({ month: i.month, need: i.lastYear * needTimes })),
@@ -4380,10 +4388,13 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
     };
   }, [allYears, activeYear, activeMonth, monthData.adSpend, ratioCutoffDay, daysInMonth, currentChart.lastYear]);
   // 廣告費少很多、營收也少的月份，直接用一句話寫出來（綠色 ROAS 只代表花得划算，不代表賣得多）
+  // 這塊標題寫「都算到昨天」，營收比去年也只比到昨天，跟廣告費同一段日子
+  const costYoY = (key) =>
+    channelYoY(key, totals[key] || 0, _isRunningMonth(activeMonth) ? runningPeriod : viewPeriod);
   const adStory = (() => {
     if (adYoy.total === null || adYoy.total > -30) return "";
     const fell = ["web", "shopee"].filter((k) => {
-      const v = channelYoY(k, totals[k] || 0);
+      const v = costYoY(k);
       return typeof v === "number" && v <= -10;
     });
     return fell.length
@@ -4392,7 +4403,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
   })();
   // ROAS 格子裡的兩行：廣告費、營收各比去年多少
   const roasVsLastYear = (channel) => {
-    const rev = channelYoY(channel, totals[channel] || 0);
+    const rev = costYoY(channel);
     if (adYoy[channel] === null || typeof rev !== "number") return null;
     return (
       <div className="roas-vs">
@@ -4460,7 +4471,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
     : `${briefFrom}到${runningHasActual ? ` ${briefTo} ` : briefTo}`;
   // 成長率 0：目標＝去年，「比去年少多少」跟「比現在該到的少多少」是同一個數字，寫一行就好
   const briefSame = ytdLastYear > 0 && Math.round(ytdLastYear) === Math.round(ytdTarget);
-  const briefVs = yearDone ? "比去年" : todayHasData ? `${cmpUpTo}比去年` : "比去年同期";
+  const briefVs = yearDone ? "比去年" : "比去年同期";
   const briefYoy = `${ytdYoY >= 0 ? "+" : ""}${ytdYoY.toFixed(1)}%`;
   const execBrief =
     ytd === 0
@@ -4573,10 +4584,10 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
   // ⚠ 2026-09-04 教訓：曾把對照窗口自動砍到「有資料的最後一天」，結果選 1-15 卻顯示
   // 「去年同期(1-4日)」＝ UI 偷改老闆的選擇，看起來像卡住。數字不動手腳，
   // 改成在進行中月份選到「還沒有資料的天數」時掛一片提醒 chip，讓偏低的年增有解釋。
-  // 唯一不比的是「今天」：還沒過完，跟最上面的「比去年同期」同一把尺；選的範圍和合計都不動，
-  // 旁邊寫明「不含今天」。選到今天以後、或整個月，照舊整段比
+  // 今天打了數字就連今天一起比；還沒打的時候只比到昨天，旁邊寫明「比較不含今天」
+  //（跟最上面的「比去年同期」同一把尺，2026-12-27 老闆）。選到今天以後、或整個月，照舊整段比
   const rangeTodayOnly = !!todayDay && effRangeStart === todayDay && effRangeEnd === todayDay;
-  const rangeSkipToday = !!todayDay && effRangeEnd === todayDay && !rangeTodayOnly;
+  const rangeSkipToday = !!todayDay && effRangeEnd === todayDay && !todayHasData && !rangeTodayOnly;
   const rangeCmpEnd = rangeSkipToday ? todayDay - 1 : effRangeEnd;
   const lastDataDay = viewPeriod.whole ? effRangeEnd : viewLastDay;
   // 區間裡完全沒有數字的日子（還沒到的、該進來卻還沒進來的），跟只進來一部分的日子
@@ -4654,17 +4665,13 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
   const rangeNotStarted =
     (_activeIsFuture && rangeTotals.total === 0) ||
     rangeEmptyCount === rangeCmpEnd - effRangeStart + 1;
-  const rangeCmpTotal = rangeSkipToday
-    ? rangeTotals.total - sumMonthRange(monthData, todayDay, todayDay)
-    : rangeTotals.total;
-
   const rangeYoY =
-    !rangeNotStarted && !rangeTodayOnly && rangeStats.lastYear > 0
-      ? round1(((rangeCmpTotal - rangeStats.lastYear) / rangeStats.lastYear) * 100)
+    !rangeNotStarted && rangeStats.lastYear > 0
+      ? round1(((rangeTotals.total - rangeStats.lastYear) / rangeStats.lastYear) * 100)
       : null;
   const rangeMoM =
-    !rangeNotStarted && !rangeTodayOnly && rangeStats.prevMonth > 0
-      ? round1(((rangeCmpTotal - rangeStats.prevMonth) / rangeStats.prevMonth) * 100)
+    !rangeNotStarted && rangeStats.prevMonth > 0
+      ? round1(((rangeTotals.total - rangeStats.prevMonth) / rangeStats.prevMonth) * 100)
       : null;
 
   // 表格底部總計：全月時顯示月總計，選了區間就顯示區間總計
@@ -5565,7 +5572,6 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
     return last ? <small>上次<i className="ph-m">賣</i> {last}日</small> : null;
   };
 
-  const rangeAllSkip = rangeSkipToday && rangeHasToday; // 比較和平均都不含今天：寫一次就好
   const renderPhone = () => {
     const running = _isRunningMonth(activeMonth);
     const past = paceInfo.status === "past";
@@ -5585,7 +5591,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
     }[syncState];
     // 「全年走勢」收起來時先講結果：幾個月比去年差、哪幾個月比去年好（跟著圖上選的通路）。
     // 只寫好的那幾個月，會看不出其實多半比去年差（2026-12-25 老闆點頭改）。
-    // 這個月滿 5 天就算進去，跟圖上一樣只比到昨天
+    // 這個月滿 5 天就算進去，跟圖上一樣比「有數字的那幾天」
     const [winMonths, loseMonths] = [true, false].map((up) =>
       deferredTrendData
         .filter((e) => {
@@ -5675,7 +5681,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               {activeMonth}營收
               <small>
                 {running
-                  ? recentDaysText.startsWith("含今天") ? <>含今天<i className="ph-w">{recentDaysText.split("，")[0].slice(3)}</i></> : runningUpTo
+                  ? recentDaysText.startsWith("含今天") ? <>含今天<i className="ph-w">{recentDaysText.split(/[（，]/)[0].slice(3)}</i></> : runningUpTo
                   : past
                   ? pastUpTo
                   : "還沒開始"}
@@ -5694,7 +5700,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                 ? "每天早上 07:30 自動寫入昨天的數字"
                 : "這個月還沒開始"
               : monthYoyBase
-              ? <>比去年{yoyWord} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b>{running && todayHasData && <small className="ph-yet">算{cmpUpTo}</small>}</>
+              ? <>比去年{yoyWord} <b className={yoy >= 0 ? "up" : "down"}>{phonePct(yoy)}</b>{yoyAside && <small className="ph-yet ph-w">{yoyAside}</small>}</>
               : noCompareText(currentChart.lastYear, _isRunningMonth(activeMonth))}
           </p>
           {lagText && <p className="ph-lag">少在{lagText}</p>}
@@ -5703,16 +5709,15 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               <div className="ph-goal">
                 <b>達成 {achieveRate.toFixed(0)}%</b>
                 {paceInfo.status === "current" && (
-                  <span className={achieveCmp ? "pair" : undefined}>
-                    {achieveCmp && <em>{achieveCmp}</em>}
-                    {monthDuePct === null ? `時間過了 ${paceInfo.timePct.toFixed(0)}%` : `${achieveCmp ? "去年" : "照去年該到"} ${monthDuePct.toFixed(0)}%`}
+                  <span>
+                    {monthDuePct === null ? `時間過了 ${paceInfo.timePct.toFixed(0)}%` : `照去年該到 ${monthDuePct.toFixed(0)}%`}
                   </span>
                 )}
               </div>
               <div className="ph-bar">
                 <i style={{ width: `${Math.min(achieveRate, 100)}%` }} />
                 {paceInfo.status === "current" && (
-                  <u style={{ left: `${Math.min(monthDuePct ?? paceInfo.timePct, 100)}%` }} />
+                  <u style={{ left: `min(${monthDuePct ?? paceInfo.timePct}%, calc(100% - 2px))` }} />
                 )}
               </div>
               <p className="ph-note">
@@ -5762,7 +5767,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               <div className="ph-bar">
                 <i style={{ width: `${Math.min(annualRate, 100)}%` }} />
                 {ytdTarget > 0 && annualTarget > 0 && !yearDone && (
-                  <u style={{ left: `${Math.min((ytdTarget / annualTarget) * 100, 100)}%` }} />
+                  <u style={{ left: `min(${(ytdTarget / annualTarget) * 100}%, calc(100% - 2px))` }} />
                 )}
               </div>
               {ytd > 0 && annualTarget > 0 && projectionReady && (
@@ -5897,7 +5902,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
 
         {/* ④ 各通路 */}
         <section className="ph-card" data-zone="各通路">
-          <div className="ph-head"><h2>各通路<small>{activeMonth}{chanCmpNote && <><i className="ph-w">含今天</i>，比去年算{cmpUpTo}</>}</small></h2></div>
+          <div className="ph-head"><h2>各通路<small>{activeMonth}</small></h2></div>
           {donutData.length === 0 && <p className="ph-note">{waiting ? (syncState === "error" ? "連不上雲端" : "讀取中…") : "這個月還沒有營收。"}</p>}
           {shownCh.map((c) => {
             const share = currentRevenue ? (c.value / currentRevenue) * 100 : 0;
@@ -5982,14 +5987,14 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                   {`⚠ ${rangeNote}${rangeYoY === null && rangeMoM === null ? "" : "，下面的百分比會偏低"}。`}
                 </p>
               )}
-              {phoneLine(`${effRangeStart}–${effRangeEnd} 日合計`, money(rangeTotals.total), rangeAllSkip ? `下面都算到昨天 ${money(rangeCmpTotal)}` : null)}
-              {phoneLine(rangeStats.lastYearWhole ? `比去年${activeMonth}整月` : "比去年同期", rangeYoY === null ? "—" : phonePct(rangeYoY), rangeStats.lastYear === null ? "去年沒有每日資料" : `去年 ${money(rangeStats.lastYear)}${rangeSkipToday && !rangeAllSkip ? "，不含今天" : ""}`, rangeYoY === null ? "" : rangeYoY >= 0 ? "up" : "down")}
-              {phoneLine(`比${rangeStats.prevMonthTab}${rangeStats.prevWhole ? "整月" : "同一段"}`, rangeMoM === null ? "—" : phonePct(rangeMoM), `${rangeStats.prevMonthTab} ${money(rangeStats.prevMonth)}${rangeSkipToday && !rangeAllSkip ? "，不含今天" : ""}`, rangeMoM === null ? "" : rangeMoM >= 0 ? "up" : "down")}
-              {phoneLine("平日平均", dayTypeStats.wdDays ? money(dayTypeStats.avgWeekday) : "—", `${dayTypeStats.wdDays} 天${rangeHasToday && !rangeAllSkip ? "，不含今天" : ""}`)}
+              {phoneLine(`${effRangeStart}–${effRangeEnd} 日合計`, money(rangeTotals.total))}
+              {phoneLine(rangeStats.lastYearWhole ? `比去年${activeMonth}整月` : "比去年同期", rangeYoY === null ? "—" : phonePct(rangeYoY), rangeStats.lastYear === null ? "去年沒有每日資料" : `去年 ${money(rangeStats.lastYear)}${rangeSkipToday ? "，不含今天" : ""}`, rangeYoY === null ? "" : rangeYoY >= 0 ? "up" : "down")}
+              {phoneLine(`比${rangeStats.prevMonthTab}${rangeStats.prevWhole ? "整月" : "同一段"}`, rangeMoM === null ? "—" : phonePct(rangeMoM), `${rangeStats.prevMonthTab} ${money(rangeStats.prevMonth)}${rangeSkipToday ? "，不含今天" : ""}`, rangeMoM === null ? "" : rangeMoM >= 0 ? "up" : "down")}
+              {phoneLine("平日平均", dayTypeStats.wdDays ? money(dayTypeStats.avgWeekday) : "—", `${dayTypeStats.wdDays} 天${rangeHasToday ? "，不含今天" : ""}`)}
               {phoneLine(
                 "假日平均",
                 dayTypeStats.weDays ? money(dayTypeStats.avgWeekend) : "—",
-                `${dayTypeStats.weDays} 天${rangeHasToday && !rangeAllSkip ? "，不含今天" : ""}${dayTypeStats.diffPct !== null ? `，比平日 ${phonePct(dayTypeStats.diffPct, 0)}` : ""}`
+                `${dayTypeStats.weDays} 天${rangeHasToday ? "，不含今天" : ""}${dayTypeStats.diffPct !== null ? `，比平日 ${phonePct(dayTypeStats.diffPct, 0)}` : ""}`
               )}
               {holidayTableIncomplete(getCalendarYearMonth(activeYear, activeMonth).calendarYear) && (
                 <p className="ph-note">⚠ 這一年的假日表還沒補齊，平日／假日只供參考。</p>
@@ -6380,7 +6385,10 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           font-size: max(12px, calc(18 * var(--t))); font-weight: 700;
           display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px calc(14 * var(--u));
         }
-        .kpi-why { font-size: max(15px, calc(18 * var(--t))); font-weight: 400; color: var(--text-secondary); }
+        .kpi-why, .kpi-delta small { font-size: max(15px, calc(18 * var(--t))); font-weight: 400; color: var(--text-secondary); }
+        .kpi-delta small { margin-left: calc(12 * var(--u)); white-space: nowrap; }
+        /* 視窗窄一點就排不下，會把卡片撐高：旁邊「去年今天」已經看得出今天差多少 */
+        @media (max-width: 1899px) { .kpi-delta small { display: none; } }
         .kpi-helper b { font-weight: 700; font-size: 1.07em; line-height: 1; color: var(--text-primary); }
         .kpi-bar {
           display: flex; align-items: center; gap: calc(12 * var(--u));
@@ -7925,11 +7933,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               variant="primary"
               foot={
                 ytdLastYear > 0
-                  ? !todayHasData
-                    ? `${ytdCmp < ytdLastYear ? "少" : "多"} ${money(Math.abs(ytdCmp - ytdLastYear))}，去年同期 ${money(ytdLastYear)}`
-                    : `${cmpUpTo} ${money(ytdCmp)}，去年同期 ${money(ytdLastYear)}${
-                        isDense ? "" : `，${ytdCmp < ytdLastYear ? "少" : "多"} ${money(Math.abs(ytdCmp - ytdLastYear))}`
-                      }`
+                  ? `${ytdCmp < ytdLastYear ? "少" : "多"} ${money(Math.abs(ytdCmp - ytdLastYear))}，去年同期 ${money(ytdLastYear)}`
                   : ""
               }
             />
@@ -7937,7 +7941,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               title={`${activeMonth}營收`}
               helper={
                 _isRunningMonth(activeMonth)
-                  ? recentDaysText.replace(/^含今天 [^，]+/, isDense ? "$&（先不比）" : "$&（還沒過完，先不比）") || runningUpTo
+                  ? (isDense ? recentDaysText.replace(/^(含今天 [^，]*）)，.*$/, "$1") : recentDaysText) || runningUpTo
                   : paceInfo.status === "past"
                   ? pastUpTo
                   : "還沒開始"
@@ -7957,6 +7961,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
               muted={yoyMuted}
               variant="soft"
               pill={monthState}
+              aside={yoyAside}
               why={monthWhy}
               bar={
                 currentTarget > 0
@@ -7965,11 +7970,10 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       label: `達成 ${achieveRate.toFixed(0)}%`,
                       ...(paceInfo.status === "current" && {
                         due: monthDuePct ?? paceInfo.timePct,
-                        pre: achieveCmp,
                         note:
                           monthDuePct === null
                             ? `時間過了 ${paceInfo.timePct.toFixed(0)}%`
-                            : `${achieveCmp ? "去年" : "去年這時候"} ${monthDuePct.toFixed(0)}%`,
+                            : `去年這時候 ${monthDuePct.toFixed(0)}%`,
                       }),
                     }
                   : null
@@ -8361,9 +8365,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                 icon={PieIcon}
                 title="營收結構"
                 desc={
-                  chanCmpNote
-                    ? `${activeMonth}含今天，比去年算${cmpUpTo}`
-                    : donutData.some((d) => channelYoY(d.key, d.value) !== undefined)
+                  donutData.some((d) => channelYoY(d.key, d.value) !== undefined)
                     ? `${activeMonth}，比去年${viewPeriod.whole ? "同月" : "同一段日子"}`
                     : `${activeMonth}${
                         viewPeriod.running && currentRevenue > 0
@@ -9161,7 +9163,6 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     <div className="range-chip">
                       {effRangeStart}–{effRangeEnd}日 合計{" "}
                       <strong>{money(rangeTotals.total)}</strong>
-                      {rangeSkipToday && rangeHasToday && <span>到昨天 {money(rangeCmpTotal)}</span>}
                     </div>
                     {/* 選到還沒有資料的天數時說清楚，右邊的 YoY／MoM 照選取區間硬比、
                         不動手腳，但要讓偏低的百分比有解釋（不是資料出錯） */}
@@ -9248,7 +9249,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     </div>
                     {(rangeHasToday || rangeSkipToday) && (
                       <span className="range-tail">
-                        {rangeSkipToday ? (rangeHasToday ? "比較和平均都不含今天" : "比較不含今天") : "平均不含今天"}
+                        {rangeSkipToday ? "比較不含今天" : "平均不含今天"}
                       </span>
                     )}
                     </div>
