@@ -105,19 +105,31 @@ const CHANNEL_KEY_RE = /^[a-z0-9一-龥_-]{1,12}$/;
 const AD_ATTRIBUTION = { google: "web", fb: "web", shopee: "shopee", momo: "momo" };
 
 // 自動餵數維護的欄位（bot 每日寫入，手改會被次日校正回 API 真值）
-const AUTO_REV_KEYS = ["web", "pos", "shopee", "momo"];
-// momo 是 2026-12-30 才接的（momo_feed.py，每次更正昨天那個月和前一個月）：更早的月份是老闆自己打的，照舊當手打
-const AUTO_REV_FROM = { momo: "2026-11" };
+const AUTO_REV_KEYS = ["web", "pos", "shopee", "momo", "coupang"];
+// 2026-12-30 才接的平台（momo_feed.py、coupang_feed.py，每次更正昨天那個月和前一個月）。
+// since 更早的月份是老闆自己打的，照舊當手打；cloud＝雲端 feedAt…、feedDataTo… 後面那段字
+const LATER_FEEDS = {
+  momo: { since: "2026-11", cloud: "Momo" },
+  coupang: { since: "2026-11", cloud: "Coupang" },
+};
+const LATER_KEYS = Object.keys(LATER_FEEDS);
 function autoRevKeys(year, monthTab) {
   const { calendarYear, calendarMonth } = getCalendarYearMonth(year, monthTab);
   const ym = `${calendarYear}-${String(calendarMonth).padStart(2, "0")}`;
-  return AUTO_REV_KEYS.filter((k) => ym >= (AUTO_REV_FROM[k] || ""));
+  return AUTO_REV_KEYS.filter((k) => ym >= (LATER_FEEDS[k]?.since || ""));
 }
-// momo 自動抓到這個月的幾號：0＝一天都還沒有，31＝整個月都有；不是自動的月份、或還沒抓過也是 0
-function momoCoverOf(feedDataToMomo, year, monthTab) {
-  return feedDataToMomo && autoRevKeys(year, monthTab).includes("momo")
-    ? feedCoverDay(feedDataToMomo, feedDataToMomo, year, monthTab)
-    : 0;
+// 雲端那份裡，這些平台各自的更新時間和資料到哪一天
+const laterFieldsOf = (src) =>
+  Object.fromEntries(
+    LATER_KEYS.flatMap((k) => [`feedAt${LATER_FEEDS[k].cloud}`, `feedDataTo${LATER_FEEDS[k].cloud}`])
+      .filter((f) => src?.[f])
+      .map((f) => [f, src[f]])
+  );
+const laterDataTo = (src, key) => src?.[`feedDataTo${LATER_FEEDS[key].cloud}`];
+// 自動抓到這個月的幾號：0＝一天都還沒有，31＝整個月都有；不是自動的月份、或還沒抓過也是 0
+function laterCoverOf(src, key, year, monthTab) {
+  const to = laterDataTo(src, key);
+  return to && autoRevKeys(year, monthTab).includes(key) ? feedCoverDay(to, to, year, monthTab) : 0;
 }
 const AUTO_AD_KEYS = ["google", "fb", "shopee"];
 
@@ -1690,11 +1702,11 @@ function monthSignature(ms) {
 //   · 其他天：雲端有值吃雲端（bot 真值），雲端還是空的（bot 尚未寫到，例如昨晚手 key、
 //     07:31 前重開）就留本機，不讓手 key 被空值蓋掉幾個小時
 // 復原／重做不傳，今天那列整列採用快照（讓復原鍵對今天的手 key 有效）
-// momoTo：momo 抓到這個月的幾號（0＝沒抓過）。到那天為止一律吃雲端，空白也是（空白＝那天沒賣，
+// laterTo：後來接上的平台各抓到這個月的幾號（沒有＝沒抓過）。到那天為止一律吃雲端，空白也是（空白＝那天沒賣，
 // 整單取消時程式會把數字清掉）；後面的日子還是老闆自己打的，留本機
-function mergeKeepAuto(base, authoritative, handDay = null, perCellOnHandDay = false, momoTo = 0) {
+function mergeKeepAuto(base, authoritative, handDay = null, perCellOnHandDay = false, laterTo = {}) {
   if (!authoritative) return base;
-  const revKeys = AUTO_REV_KEYS.filter((k) => k !== "momo");
+  const revKeys = AUTO_REV_KEYS.filter((k) => !LATER_KEYS.includes(k));
   const pick = (src, keys) =>
     Object.fromEntries(
       keys
@@ -1713,7 +1725,9 @@ function mergeKeepAuto(base, authoritative, handDay = null, perCellOnHandDay = f
       }
       const remoteRow = authoritative.rows?.[i] || {};
       const next = { ...r };
-      if (Number(r?.day) <= momoTo && remoteRow.momo !== undefined) next.momo = remoteRow.momo;
+      LATER_KEYS.forEach((k) => {
+        if (Number(r?.day) <= (laterTo[k] || 0) && remoteRow[k] !== undefined) next[k] = remoteRow[k];
+      });
       revKeys.forEach((k) => {
         if (remoteRow[k] === undefined) return;
         const takeRemote = onHandDay
@@ -1726,7 +1740,7 @@ function mergeKeepAuto(base, authoritative, handDay = null, perCellOnHandDay = f
     adSpend: { ...(base.adSpend || {}), ...pick(authoritative.adSpend, AUTO_AD_KEYS) },
     orderOverrides: {
       ...(base.orderOverrides || {}),
-      ...pick(authoritative.orderOverrides, momoTo ? [...revKeys, "momo"] : revKeys),
+      ...pick(authoritative.orderOverrides, [...revKeys, ...LATER_KEYS.filter((k) => laterTo[k])]),
     },
   };
 }
@@ -1952,6 +1966,7 @@ const PHONE_CSS = `
   .ph-day.today .ph-tag:not(.low, .spike, .zero) { background: var(--gold); color: var(--on-gold); }
   .ph-tag.low { background: var(--red-dim); color: var(--red); }
   .ph-tag.late { background: var(--warn-dim); color: var(--warn); }
+  .ph-cols em.late { color: var(--warn); font-style: normal; font-size: 15px; font-weight: 700; white-space: nowrap; }
   .ph-head h2 small.late { color: var(--warn); font-weight: 700; }
   .ph-form input.auto::placeholder { font-size: 15px; font-weight: 600; }
   .ph-tag.spike { background: var(--green-dim); color: var(--green); }
@@ -2622,9 +2637,8 @@ function Dashboard() {
   // 腳本實際回報的資料迄日（YYYY-MM-DD），讓「數據至 M/D」字面為真
   const [feedDataTo, setFeedDataTo] = useState(null);
   const [feedDataToShopee, setFeedDataToShopee] = useState(null);
-  // momo 另外記：抓不到時只有 MOMO 那一欄會寫停在哪一天，不把上面「自動數字到」整顆變紅
-  const [feedAtMomo, setFeedAtMomo] = useState(null);
-  const [feedDataToMomo, setFeedDataToMomo] = useState(null);
+  // 後來接上的平台另外記：抓不到時只有那一欄會寫停在哪一天，不把上面「自動數字到」整顆變紅
+  const [laterFeeds, setLaterFeeds] = useState({});
   const [freshTick, setFreshTick] = useState(0);
   // 手改自動欄位的一次性提醒（按過「知道了」後本次工作階段不再出現）
   // "auto"＝明天早上會被系統的數字蓋過；"old"＝太早的日子，自動更新不會改到它
@@ -2645,14 +2659,14 @@ function Dashboard() {
     }
     setAutoEditNoticeState(v || null);
   };
-  // 07:30 那班重寫的範圍：蝦皮、momo＝昨天那個月和前一個月；網店／POS 的日格＝到昨天為止 14 天，
-  // 單數、Google、Meta 是月累計，那 14 天碰到的月份整月重算（wr_feed.py --days 14、shopee_feed.py --recent 2、momo_feed.py --recent 2）
+  // 07:30 那班重寫的範圍：蝦皮、momo、酷澎＝昨天那個月和前一個月；網店／POS 的日格＝到昨天為止 14 天，
+  // 單數、Google、Meta 是月累計，那 14 天碰到的月份整月重算（wr_feed.py --days 14、shopee_feed.py --recent 2、momo_feed.py、coupang_feed.py --recent 2）
   // 整塊貼上時傳「貼到的最後一天」和碰到的所有通路：有任何一格明早會被蓋掉，就講會被蓋掉的那句
   const noteAutoEdit = (keys, day) => {
     const { calendarYear, calendarMonth } = getCalendarYearMonth(activeYear, activeMonth);
     const t = new Date();
     const covered = [].concat(keys).some((key) => {
-      if (key === "shopee" || key === "momo") {
+      if (key === "shopee" || LATER_KEYS.includes(key)) {
         const from = new Date(t.getFullYear(), t.getMonth() - 1, 1);
         return new Date(calendarYear, calendarMonth - 1, 1) >= from;
       }
@@ -3256,8 +3270,10 @@ function Dashboard() {
           if (remote.feedAtShopee) setFeedAtShopee(remote.feedAtShopee);
           if (remote.feedDataTo) setFeedDataTo(remote.feedDataTo);
           if (remote.feedDataToShopee) setFeedDataToShopee(remote.feedDataToShopee);
-          if (remote.feedAtMomo) setFeedAtMomo(remote.feedAtMomo);
-          if (remote.feedDataToMomo) setFeedDataToMomo(remote.feedDataToMomo);
+          setLaterFeeds((prev) => {
+            const got = laterFieldsOf(remote);
+            return Object.keys(got).some((f) => got[f] !== prev[f]) ? { ...prev, ...got } : prev;
+          });
           const isOwnEcho = remote.updatedBy === clientIdRef.current;
           if (hydratedRef.current && isOwnEcho) {
             setSyncState("synced");
@@ -3313,7 +3329,7 @@ function Dashboard() {
                 remoteMonth,
                 runningDayOf(y, m),
                 true,
-                momoCoverOf(remote.feedDataToMomo, y, m)
+                Object.fromEntries(LATER_KEYS.map((k) => [k, laterCoverOf(remote, k, y, m)]))
               );
               remoteYears[y] = { ...(remoteYears[y] || {}), [m]: merged };
             });
@@ -3424,8 +3440,7 @@ function Dashboard() {
             ...(feedAtShopee ? { feedAtShopee } : {}),
             ...(feedDataTo ? { feedDataTo } : {}),
             ...(feedDataToShopee ? { feedDataToShopee } : {}),
-            ...(feedAtMomo ? { feedAtMomo } : {}),
-            ...(feedDataToMomo ? { feedDataToMomo } : {}),
+            ...laterFeeds,
           });
           fullWriteRef.current = false;
           docExistsRef.current = true;
@@ -3903,15 +3918,17 @@ function Dashboard() {
         : gaps.web.filter((d) => gaps.shopee.includes(d));
     const missing = [...new Set([...gaps.web, ...gaps.shopee])].sort((a, b) => a - b);
     // 今天已經打了數字、但這裡只看到昨天：今天那格跟「還沒進來」一樣要扣掉
-    // momo 停在比較早的日子（換 IP 被擋）：還沒抓到的那幾天，MOMO 今年跟去年都不算；已經自己打的照算
-    const momoTo = momoCoverOf(feedDataToMomo, activeYear, monthTab);
-    const momoGap = [];
-    if (feedDataToMomo && ahead <= 0 && autoRevKeys(activeYear, monthTab).includes("momo"))
-      for (let d = momoTo + 1; d <= (running ? _today.getDate() - 1 : dim); d++)
-        if (!both.includes(d) && sumMonthRange(state, d, d, "momo") === 0) momoGap.push(d);
+    // 後來接上的平台停在比較早的日子（換 IP 被擋）：還沒抓到的那幾天，那個通路今年跟去年都不算；已經自己打的照算
+    const laterGap = {};
+    LATER_KEYS.forEach((k) => {
+      if (ahead > 0 || !laterDataTo(laterFeeds, k) || !autoRevKeys(activeYear, monthTab).includes(k)) return;
+      laterGap[k] = [];
+      for (let d = laterCoverOf(laterFeeds, k, activeYear, monthTab) + 1; d <= (running ? _today.getDate() - 1 : dim); d++)
+        if (!both.includes(d) && sumMonthRange(state, d, d, k) === 0) laterGap[k].push(d);
+    });
     const cutToday = running && end < _today.getDate() ? [_today.getDate()] : [];
     const skipOf = (key) =>
-      key === "web" || key === "pos" ? gaps.web : key === "shopee" ? gaps.shopee : key === "momo" ? [...both, ...momoGap] : both;
+      key === "web" || key === "pos" ? gaps.web : key === "shopee" ? gaps.shopee : laterGap[key] ? [...both, ...laterGap[key]] : both;
     const daysOf = (key) => {
       const out = [];
       for (let d = 1; d <= end; d++) if (!skipOf(key).includes(d)) out.push(d);
@@ -4734,20 +4751,24 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
     return out;
   }, [monthData.rows, monthData.dynamicChannels, daysInMonth, todayDay]);
 
-  // momo 沒賣的日子是空白，看不出是沒賣還是還沒抓：直接用程式回報的「資料到哪一天」。
-  // null＝這個月不是自動的（或還沒抓過）；late＝落後網店、蝦皮（半夜到 07:30 大家都還沒更新，不算）
-  const momoCover =
-    autoKeys.includes("momo") && feedDataToMomo
-      ? Math.min(momoCoverOf(feedDataToMomo, activeYear, activeMonth), daysInMonth)
-      : null;
-  const momoLate =
-    momoCover != null &&
-    momoCover < Math.min(feedCoverDay(feedDataTo, feedDataToShopee, activeYear, activeMonth) ?? 0, daysInMonth);
-  const momoMissing = (row) =>
-    momoLate &&
-    row.day > momoCover &&
-    row.day <= Math.min(feedCoverDay(feedDataTo, feedDataToShopee, activeYear, activeMonth) ?? 0, daysInMonth) &&
-    n(row.momo) === 0;
+  // 這些平台沒賣的日子是空白，看不出是沒賣還是還沒抓：直接用程式回報的「資料到哪一天」。
+  // 沒列在裡面＝這個月不是自動的（或還沒抓過）；late＝落後網店、蝦皮（半夜到 07:30 大家都還沒更新，不算）
+  const othersCover = Math.min(feedCoverDay(feedDataTo, feedDataToShopee, activeYear, activeMonth) ?? 0, daysInMonth);
+  const laterInfo = {};
+  LATER_KEYS.forEach((k) => {
+    if (!autoKeys.includes(k) || !laterDataTo(laterFeeds, k)) return;
+    const cover = Math.min(laterCoverOf(laterFeeds, k, activeYear, activeMonth), daysInMonth);
+    laterInfo[k] = { cover, late: cover < othersCover };
+  });
+  const lateKeys = LATER_KEYS.filter((k) => laterInfo[k]?.late);
+  const isMissing = (row, k) =>
+    !!laterInfo[k]?.late && row.day > laterInfo[k].cover && row.day <= othersCover && n(row[k]) === 0;
+  const lateNames = lateKeys.map(labelOf).join("、");
+  const lateCovers = [...new Set(lateKeys.map((k) => laterInfo[k].cover))];
+  const lateText = lateCovers.length > 1 ? "還沒抓齊" : lateCovers[0] ? `只到 ${lateCovers[0]}日` : "還沒抓到";
+  // 哪幾個通路是自動的：後面接中文時，英文名字後面空一格
+  const autoNames = () =>
+    ["POS", "網店", "蝦皮", ...LATER_KEYS.map(labelOf)].join("、").replace(/([A-Za-z])$/, "$1 ");
 
   // 每一欄「最長的那個數字」有幾個字（含千分位）。輸入框寬度是 100%，表格一擠就會被壓到
   // 比數字還窄、尾數被切掉（實測 768px 時 11,580 顯示成 11,58；1281–1296px 的桌機也有 6 格）。
@@ -5590,7 +5611,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
   const autoEditText =
     autoEditNotice === "old"
       ? `這個數字太早了，每天早上的自動更新不會改到它，會照你打的存下來。打錯的話按「復原」${isPhone ? "" : "或 Ctrl+Z"}。`
-      : "網店、POS、蝦皮、MOMO 營收單數和 Google、Meta 每天早上 07:30 會用系統的數字蓋過，手動改的隔天會被換掉；其他以你打的為準。";
+      : `${autoNames()}營收單數和 Google、Meta 每天早上 07:30 會用系統的數字蓋過，手動改的隔天會被換掉；其他以你打的為準。`;
   // 手機的提醒跟著打開的那一天走：之後又改了別格，就不再顯示「太早了」那則（退的會是別格）
   const noticeUndoable =
     canUndo &&
@@ -5840,8 +5861,8 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
         {/* ③ 每日營收：一天一列，點開打數字 */}
         <section className="ph-card" data-zone="每日營收">
           <div className="ph-head">
-            <h2>每日營收{momoLate ? <small className="late">MOMO {momoCover ? `只到 ${momoCover}日` : "還沒抓到"}</small> : <small>點一天可以改數字</small>}</h2>
-            {syncText && <span className="ph-sync" role="status">{syncText}</span>}
+            <h2>每日營收{lateKeys.length ? <small className="late">{lateNames} {lateText}</small> : <small>點一天可以改數字</small>}</h2>
+            {syncText && !(lateKeys.length > 1 && hydrated && syncState === "synced") && <span className="ph-sync" role="status">{syncText}</span>}
           </div>
           {preHydrateBlocked && !hydrated && (
             <p className="ph-warn" role="status">還沒連上雲端，暫時不能改；連上會自動解鎖。</p>
@@ -5859,13 +5880,14 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
             const { wd, holiday, isOff } = dayInfo[row.day] || {};
             const isToday = row.day === todayDay;
             const flag = anomalyFlags[row.day];
+            const lacks = lateKeys.filter((k) => isMissing(row, k));
             const open = phoneDay === row.day;
             const others = monthData.dynamicChannels.filter((k) => String(row[k] ?? "").trim() !== "");
             // 過去的日子：要手打的排前面，早上自動補的排後面；今天每格都要自己打，照原本的順序。
-            // 自動的有四格時，手打的剛好排滿就兩格一排；手打的多一格就讓 MOMO 補那個空位、另外三格一排——兩種都不留空位、不多一行
+            // POS、網店、蝦皮排成一排三格，前提是前面的格子兩格一排剛好排滿；排不滿就全部兩格一排，不留空位、不多一行（後來接上平台以前的月份照舊）
             const isAuto = (k) => !isToday && autoKeys.includes(k);
             const isFixed = (k) => FIXED_CHANNELS.some((c) => c.key === k);
-            const pairs = currentChannels.some((k) => isAuto(k) && !isFixed(k)) && currentChannels.filter((k) => !isAuto(k)).length % 2 === 0;
+            const pairs = currentChannels.some((k) => isAuto(k) && !isFixed(k)) && currentChannels.filter((k) => !isAuto(k) || !isFixed(k)).length % 2 === 1;
             const isThird = (k) => isAuto(k) && isFixed(k) && !pairs;
             const order = (k) => (!isAuto(k) ? 0 : isFixed(k) !== pairs ? 2 : 1);
             const cells = [...currentChannels].sort((a, b) => order(a) - order(b));
@@ -5887,7 +5909,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                         {flag === "spike" ? "▲ 異常高" : flag === "low" ? "▼ 異常低" : "○ 無營收"}
                       </i>
                     )}
-                    {momoMissing(row) && !flag && <i className="ph-tag late">缺 MOMO</i>}
+                    {lacks.length > 0 && !flag && <i className="ph-tag late">缺 {lacks.length > 1 ? `${lacks.length} 個平台` : labelOf(lacks[0])}</i>}
                     <strong>{total > 0 ? <><small>合計</small>{num(total)}</> : isToday ? "點這裡打" : "—"}</strong>
                     <ChevronDown size={20} className="ph-chev" />
                   </span>
@@ -5896,7 +5918,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       {FIXED_CHANNELS.map((c) => (
                         <span key={c.key}>{phoneCell(row[c.key])}</span>
                       ))}
-                      <span>{others.length ? phoneCell(others.reduce((s, k) => s + n(row[k]), 0)) : "—"}</span>
+                      <span>{others.length ? phoneCell(others.reduce((s, k) => s + n(row[k]), 0)) : lacks.length ? <em className="late">沒抓到</em> : "—"}</span>
                     </span>
                   )}
                 </button>
@@ -5905,7 +5927,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     <p className="ph-blank">沒賣的空著就好，不用打 0</p>
                     {cells.map((k, i) => {
                       const cid = `c-${row.day}-${k}`;
-                      const late = k === "momo" && isAuto(k) && momoMissing(row);
+                      const late = isAuto(k) && lacks.includes(k);
                       return (
                         <label key={k} className={isThird(k) ? `auto${isThird(cells[i - 1]) ? "" : " first"}` : undefined}>
                           <span>
@@ -8501,7 +8523,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                         ? "這個月沒有營收資料。"
                         : paceInfo.status === "future"
                         ? "這個月還沒開始。"
-                        : "網店、POS、蝦皮、MOMO 和廣告費每天早上 07:30 會自動寫入昨天的數字，進來後這裡會排出各通路做多少、佔幾成。"}
+                        : `${autoNames()}和廣告費每天早上 07:30 會自動寫入昨天的數字，進來後這裡會排出各通路做多少、佔幾成。`}
                     </div>
                   )}
                   {donutData.map((item) => (
@@ -9364,15 +9386,15 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                               key={key}
                               scope="col"
                               title={
-                                key === "momo" && momoCover != null
-                                  ? `${momoLate ? "momo 後面幾天還沒抓到，抓到會自己補齊。" : ""}每天早上 07:30 自動寫入昨天的數字，並更正近 2 個月；手動改的隔天會被換掉`
+                                laterInfo[key]
+                                  ? `${laterInfo[key].late ? `${labelOf(key)} 後面幾天還沒抓到，抓到會自己補齊。` : ""}每天早上 07:30 自動寫入昨天的數字，並更正近 2 個月；手動改的隔天會被換掉`
                                   : undefined
                               }
                             >
                               {labelOf(key)}
-                              <small className="th-sub" style={key === "momo" && momoLate ? { color: "var(--warn)" } : undefined}>
-                                {key === "momo" && momoCover != null
-                                  ? momoCover ? `${momoLate ? "只" : ""}到 ${momoCover}日` : momoLate ? "還沒抓到" : ""
+                              <small className="th-sub" style={laterInfo[key]?.late ? { color: "var(--warn)" } : undefined}>
+                                {laterInfo[key]
+                                  ? laterInfo[key].cover ? `${laterInfo[key].late ? "只" : ""}到 ${laterInfo[key].cover}日` : laterInfo[key].late ? "還沒抓到" : ""
                                   : lastFilledDay[key] ? `${isDense ? "上次" : "上次賣"} ${lastFilledDay[key]}日` : "本月沒有"}
                               </small>
                             </th>
@@ -9433,7 +9455,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                                 {isToday && (
                                   <span
                                     className="anomaly-badge today"
-                                    title="今天的 POS、網店、蝦皮、MOMO 先自己打，明天早上換成正式數字"
+                                    title={`今天的 ${autoNames()}先自己打，明天早上換成正式數字`}
                                   >
                                     今天自己打
                                   </span>
@@ -9482,7 +9504,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                                       type="text"
                                       inputMode="numeric"
                                       className={`cell-input${!isToday && autoKeys.includes(key) ? " auto" : ""}`}
-                                      placeholder={key === "momo" && momoMissing(row) ? "還沒抓到" : undefined}
+                                      placeholder={isMissing(row, key) ? "還沒抓到" : undefined}
                                       style={{ "--min-ch": cellMinCh[key] || 0 }}
                                       data-day={row.day}
                                       data-ch={key}
@@ -9574,7 +9596,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       : "打完自動存"}
                   </span>
                   {runningMonthTab === activeMonth && (
-                    <span>{momoLate ? "POS、網店、蝦皮明早換，MOMO 連上後補" : "POS、網店、蝦皮、MOMO 明早換正式數字"}</span>
+                    <span>{lateKeys.length ? `${lateNames} 連上後補，其他自動的明早換` : `${autoNames()}明早換`}</span>
                   )}
                   <span>Tab 往右、Enter 往下、Ctrl+Z 復原，可以從 Excel 整塊貼上</span>
                 </div>
