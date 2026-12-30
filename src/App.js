@@ -1951,6 +1951,9 @@ const PHONE_CSS = `
   .ph-tag { padding: 1px 8px; border-radius: 8px; background: var(--bg-elevated); color: var(--text-primary); font-style: normal; font-size: 14px; font-weight: 700; white-space: nowrap; }
   .ph-day.today .ph-tag:not(.low, .spike, .zero) { background: var(--gold); color: var(--on-gold); }
   .ph-tag.low { background: var(--red-dim); color: var(--red); }
+  .ph-tag.late { background: var(--warn-dim); color: var(--warn); }
+  .ph-head h2 small.late { color: var(--warn); font-weight: 700; }
+  .ph-form input.auto::placeholder { font-size: 15px; font-weight: 600; }
   .ph-tag.spike { background: var(--green-dim); color: var(--green); }
   .ph-chev { color: var(--text-dim); transition: transform .15s ease; }
   [aria-expanded="true"] .ph-chev { transform: rotate(180deg); }
@@ -2032,7 +2035,7 @@ const PHONE_CSS = `
   .ph-day-top i i, .ph-form small i { font-style: normal; }
   @media (max-width: 374px) { .ph-m { display: none; } }
   .ph-n { display: none; }
-  @media (max-width: 350px) { .ph-n { display: block; } .ph-day-top .ph-tag:is(.low, .spike) ~ strong small { display: none; } .ph-day .ph-form label:not(.auto) span { font-size: 15px; } .ph-day .ph-form small { margin-left: 2px; font-size: 12.5px; } }
+  @media (max-width: 350px) { .ph-n { display: block; } .ph-day-top .ph-tag:is(.low, .spike, .late) ~ strong small { display: none; } .ph-day .ph-form label:not(.auto) span { font-size: 15px; } .ph-day .ph-form small { margin-left: 2px; font-size: 12.5px; } }
   @media (max-width: 350px) { .ph-w { display: none; } .ph h1 { font-size: 20px; } .ph-brief { line-height: 1.4; } }
   @media (max-width: 389px) { .ph .ph-chart { max-height: 230px !important; margin-top: 10px; } .ph-chart ~ .ph-note { text-wrap: pretty; } }
   /* 小螢幕（320–350px）：四格排一列，左右鈕與內距收一點，年份才不會被箭頭蓋住 */
@@ -4740,6 +4743,11 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
   const momoLate =
     momoCover != null &&
     momoCover < Math.min(feedCoverDay(feedDataTo, feedDataToShopee, activeYear, activeMonth) ?? 0, daysInMonth);
+  const momoMissing = (row) =>
+    momoLate &&
+    row.day > momoCover &&
+    row.day <= Math.min(feedCoverDay(feedDataTo, feedDataToShopee, activeYear, activeMonth) ?? 0, daysInMonth) &&
+    n(row.momo) === 0;
 
   // 每一欄「最長的那個數字」有幾個字（含千分位）。輸入框寬度是 100%，表格一擠就會被壓到
   // 比數字還窄、尾數被切掉（實測 768px 時 11,580 顯示成 11,58；1281–1296px 的桌機也有 6 格）。
@@ -5832,7 +5840,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
         {/* ③ 每日營收：一天一列，點開打數字 */}
         <section className="ph-card" data-zone="每日營收">
           <div className="ph-head">
-            <h2>每日營收<small>點一天可以改數字</small></h2>
+            <h2>每日營收{momoLate ? <small className="late">MOMO {momoCover ? `只到 ${momoCover}日` : "還沒抓到"}</small> : <small>點一天可以改數字</small>}</h2>
             {syncText && <span className="ph-sync" role="status">{syncText}</span>}
           </div>
           {preHydrateBlocked && !hydrated && (
@@ -5879,6 +5887,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                         {flag === "spike" ? "▲ 異常高" : flag === "low" ? "▼ 異常低" : "○ 無營收"}
                       </i>
                     )}
+                    {momoMissing(row) && !flag && <i className="ph-tag late">缺 MOMO</i>}
                     <strong>{total > 0 ? <><small>合計</small>{num(total)}</> : isToday ? "點這裡打" : "—"}</strong>
                     <ChevronDown size={20} className="ph-chev" />
                   </span>
@@ -5896,7 +5905,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                     <p className="ph-blank">沒賣的空著就好，不用打 0</p>
                     {cells.map((k, i) => {
                       const cid = `c-${row.day}-${k}`;
-                      const late = k === "momo" && isAuto(k) && momoLate && row.day > momoCover && !(todayDay && row.day > todayDay);
+                      const late = k === "momo" && isAuto(k) && momoMissing(row);
                       return (
                         <label key={k} className={isThird(k) ? `auto${isThird(cells[i - 1]) ? "" : " first"}` : undefined}>
                           <span>
@@ -5913,6 +5922,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                             enterKeyHint="next"
                             data-undo="1"
                             className={isAuto(k) ? "auto" : undefined}
+                            placeholder={late ? "不用打" : undefined}
                             value={displayCell(row[k], cid)}
                             aria-label={`${row.day}日 ${labelOf(k)} 營收`}
                             onChange={typeCell(cid, (v) => setRowValue(row.day, k, v))}
@@ -7139,6 +7149,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
           outline: none; transition: .16s ease;
         }
         /* 系統每天會填的格子（POS、網店、蝦皮、momo）淡底，要自己打的白底；今天那列這幾個通路白天會先手打，所以也是白底 */
+        .cell-input::placeholder { color: var(--warn); opacity: 1; font-size: 0.86em; font-weight: 600; }
         table .cell-input.auto:not(:hover):not(:focus) { background: var(--bg-elevated); border-color: transparent; }
         /* 上面「行銷成本」的金額平常看起來就是數字，點下去照樣能改；要整排打字在下面「廣告投放」 */
         .cost-list .input.flat { font-size: max(14px, calc(21 * var(--t))); }
@@ -9471,6 +9482,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                                       type="text"
                                       inputMode="numeric"
                                       className={`cell-input${!isToday && autoKeys.includes(key) ? " auto" : ""}`}
+                                      placeholder={key === "momo" && momoMissing(row) ? "還沒抓到" : undefined}
                                       style={{ "--min-ch": cellMinCh[key] || 0 }}
                                       data-day={row.day}
                                       data-ch={key}
@@ -9562,7 +9574,7 @@ ${needPct > 0 ? "才" : "就"}做得到年度目標`;
                       : "打完自動存"}
                   </span>
                   {runningMonthTab === activeMonth && (
-                    <span>POS、網店、蝦皮、MOMO 明早換正式數字</span>
+                    <span>{momoLate ? "POS、網店、蝦皮明早換，MOMO 連上後補" : "POS、網店、蝦皮、MOMO 明早換正式數字"}</span>
                   )}
                   <span>Tab 往右、Enter 往下、Ctrl+Z 復原，可以從 Excel 整塊貼上</span>
                 </div>
